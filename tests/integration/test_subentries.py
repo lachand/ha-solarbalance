@@ -572,3 +572,44 @@ def test_battery_mppt_subentry_assembles() -> None:
     devices, _m, _l = _build_from_subentries(entry)
     assert len(devices) == 1
     assert devices[0].battery is not None and devices[0].mppt is not None
+
+
+def test_battery_mppt_form_round_trips_twin_entities() -> None:
+    from custom_components.solarbalance.config_flow import (
+        _battery_flat,
+        _battery_mppt_input_to_device,
+        _battery_mppt_subentry_schema,
+    )
+
+    ui = {
+        "name": "stream",
+        "capacity_kwh": 1.9,
+        "max_charge_power_w": 1000,
+        "max_discharge_power_w": 1000,
+        "soc_entity": "sensor.soc_ble",
+        "extra_soc_entities": ["sensor.soc_wifi"],
+        "power_entity": "sensor.p_ble",
+        "extra_power_entities": ["sensor.p_wifi"],
+        "active_control_enabled": True,
+        "discharge_power_setpoint_entity": "number.dis_ble",
+        "fallback_discharge_power_setpoint_entities": ["number.dis_wifi"],
+        "fallback_charge_power_setpoint_entities": ["number.chg_wifi"],
+        "mppt_peak_power_w": 800,
+        "mppt_power_entities": ["sensor.pv_ble"],
+        "mppt_fallback_power_entities": ["sensor.pv_wifi"],
+        "mppt_active_control_enabled": True,
+        "mppt_power_limit_setpoint_entity": "number.lim_ble",
+        "mppt_fallback_power_limit_setpoint_entities": ["number.lim_wifi"],
+    }
+    stored = _battery_mppt_input_to_device(ui)
+    device = build_device_from_dict(stored)
+    assert device.battery is not None and device.mppt is not None
+    assert device.battery.fallback_discharge_power_setpoint_entities == ("number.dis_wifi",)
+    assert device.battery.fallback_charge_power_setpoint_entities == ("number.chg_wifi",)
+    assert device.mppt.fallback_power_limit_setpoint_entities == ("number.lim_wifi",)
+
+    prefill = {**_battery_flat(stored), "roles": {"mppt": stored["roles"]["mppt"]}}
+    defaults = {str(k): k.default() for k in _battery_mppt_subentry_schema(prefill).schema}
+    assert defaults["fallback_discharge_power_setpoint_entities"] == ["number.dis_wifi"]
+    assert defaults["mppt_fallback_power_limit_setpoint_entities"] == ["number.lim_wifi"]
+    assert defaults["extra_power_entities"] == ["sensor.p_wifi"]

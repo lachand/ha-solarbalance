@@ -86,6 +86,9 @@ _BATTERY_SCHEMA = vol.Schema(
         vol.Optional("reserve_soc_setpoint_entity"): _ENTITY,
         vol.Optional("ac_charge_limit_w"): vol.Coerce(int),
         vol.Optional("discharge_mirror_group"): str,
+        vol.Optional("fallback_charge_power_setpoint_entities", default=[]): [_ENTITY],
+        vol.Optional("fallback_discharge_power_setpoint_entities", default=[]): [_ENTITY],
+        vol.Optional("fallback_mode_setpoint_entities", default=[]): [_ENTITY],
     }
 )
 
@@ -102,6 +105,7 @@ _MPPT_SCHEMA = vol.Schema(
         vol.Optional("feeds", default=[]): [str],
         vol.Optional("active_control_enabled", default=False): bool,
         vol.Optional("power_limit_setpoint_entity"): _ENTITY,
+        vol.Optional("fallback_power_limit_setpoint_entities", default=[]): [_ENTITY],
     }
 )
 
@@ -292,6 +296,13 @@ def _build_battery_role(raw: Mapping[str, Any]) -> BatteryRole:
         reserve_soc_setpoint_entity=raw.get("reserve_soc_setpoint_entity"),
         ac_charge_limit_w=raw.get("ac_charge_limit_w"),
         discharge_mirror_group=raw.get("discharge_mirror_group"),
+        fallback_charge_power_setpoint_entities=tuple(
+            raw.get("fallback_charge_power_setpoint_entities", [])
+        ),
+        fallback_discharge_power_setpoint_entities=tuple(
+            raw.get("fallback_discharge_power_setpoint_entities", [])
+        ),
+        fallback_mode_setpoint_entities=tuple(raw.get("fallback_mode_setpoint_entities", [])),
     )
 
 
@@ -308,6 +319,9 @@ def _build_mppt_role(raw: Mapping[str, Any]) -> MpptRole:
         feeds=tuple(raw.get("feeds", [])),
         active_control_enabled=raw["active_control_enabled"],
         power_limit_setpoint_entity=raw.get("power_limit_setpoint_entity"),
+        fallback_power_limit_setpoint_entities=tuple(
+            raw.get("fallback_power_limit_setpoint_entities", [])
+        ),
     )
 
 

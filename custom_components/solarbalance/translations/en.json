@@ -253,7 +253,11 @@
             "reserve_soc_setpoint_entity": "Device reserve / min-SoC (number %)",
             "ac_charge_limit_w": "AC charge limit (W)",
             "discharge_mirror_group": "Shared-discharge group (e.g. stream)",
-            "extra_soc_entities": "Fallback SoC entities (optional)"
+            "fallback_charge_power_setpoint_entities": "Fallback charge setpoint (number, optional)",
+            "fallback_discharge_power_setpoint_entities": "Fallback discharge setpoint (number, optional)",
+            "fallback_mode_setpoint_entities": "Fallback mode setpoint (select, optional)",
+            "extra_soc_entities": "Fallback SoC entities (optional)",
+            "extra_power_entities": "Fallback power entities (optional)"
           },
           "data_description": {
             "capacity_kwh": "Nominal capacity. E.g. 3.92",
@@ -268,7 +272,11 @@
             "charge_priority_target_soc_pct": "If set, this battery is charged first from surplus (before the fleet) until this SoC — for a small station you want topped up.",
             "reserve_soc_setpoint_entity": "Storm-mode min-SoC (number %), raised to the target during storms. E.g. number.ef_xxxxxx_backup_reserve. NOT the charge gate — leave empty on a charge-only River 2 (use the charge-gate field above).",
             "ac_charge_limit_w": "Max power absorbed from AC (SoC equaliser).",
-            "extra_soc_entities": "Used in order when the SoC entity above is unavailable — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale."
+            "extra_soc_entities": "Used in order when the SoC entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
+            "extra_power_entities": "Used in order when the power entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same sign (positive = charging), same unit (W).",
+            "fallback_charge_power_setpoint_entities": "Twins of the charge setpoint (e.g. the Wi-Fi/cloud number of a Bluetooth one). The first available is written, never several at once.",
+            "fallback_discharge_power_setpoint_entities": "Twins of the discharge setpoint. The first available is written, never several at once.",
+            "fallback_mode_setpoint_entities": "Twins of the mode setpoint. They must offer the same option labels as the main select."
           }
         },
         "reconfigure": {
@@ -304,7 +312,11 @@
             "reserve_soc_setpoint_entity": "Device reserve / min-SoC (number %)",
             "ac_charge_limit_w": "AC charge limit (W)",
             "discharge_mirror_group": "Shared-discharge group (e.g. stream)",
-            "extra_soc_entities": "Fallback SoC entities (optional)"
+            "fallback_charge_power_setpoint_entities": "Fallback charge setpoint (number, optional)",
+            "fallback_discharge_power_setpoint_entities": "Fallback discharge setpoint (number, optional)",
+            "fallback_mode_setpoint_entities": "Fallback mode setpoint (select, optional)",
+            "extra_soc_entities": "Fallback SoC entities (optional)",
+            "extra_power_entities": "Fallback power entities (optional)"
           },
           "data_description": {
             "capacity_kwh": "Nominal capacity. E.g. 3.92",
@@ -319,7 +331,11 @@
             "charge_priority_target_soc_pct": "If set, this battery is charged first from surplus (before the fleet) until this SoC — for a small station you want topped up.",
             "reserve_soc_setpoint_entity": "Storm-mode min-SoC (number %), raised to the target during storms. E.g. number.ef_xxxxxx_backup_reserve. NOT the charge gate — leave empty on a charge-only River 2 (use the charge-gate field above).",
             "ac_charge_limit_w": "Max power absorbed from AC (SoC equaliser).",
-            "extra_soc_entities": "Used in order when the SoC entity above is unavailable — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale."
+            "extra_soc_entities": "Used in order when the SoC entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
+            "extra_power_entities": "Used in order when the power entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same sign (positive = charging), same unit (W).",
+            "fallback_charge_power_setpoint_entities": "Twins of the charge setpoint (e.g. the Wi-Fi/cloud number of a Bluetooth one). The first available is written, never several at once.",
+            "fallback_discharge_power_setpoint_entities": "Twins of the discharge setpoint. The first available is written, never several at once.",
+            "fallback_mode_setpoint_entities": "Twins of the mode setpoint. They must offer the same option labels as the main select."
           }
         }
       },
@@ -429,13 +445,15 @@
             "temperature_entity": "Temperature sensor (°C)",
             "active_control_enabled": "Active curtailment (limit output)",
             "power_limit_setpoint_entity": "Output limit entity (number, W)",
+            "fallback_power_limit_setpoint_entities": "Fallback output-limit entity (number, W, optional)",
             "fallback_power_entities": "Fallback production sensors (W, optional)"
           },
           "data_description": {
             "peak_power_w": "Inverter max power; the curtailment upper bound.",
             "power_entities": "List every production sensor. For inverters with one per string and no total (e.g. Indevolt), add them all — they are summed.",
             "power_limit_setpoint_entity": "number/W the inverter obeys as its output limit (zero-injection curtailment).",
-            "fallback_power_entities": "Read only when none of the production sensors above is available (e.g. the Wi-Fi twin of a Bluetooth sensor). Never added to them, so nothing is counted twice."
+            "fallback_power_limit_setpoint_entities": "Twins of the output-limit entity. The first available receives the limit.",
+            "fallback_power_entities": "Read instead of the production sensors above when none is available or none has reported within the stale delay (300 s by default) — e.g. the Wi-Fi twin of a Bluetooth sensor. Never added to them, so nothing is counted twice."
           }
         },
         "reconfigure": {
@@ -449,13 +467,15 @@
             "temperature_entity": "Temperature sensor (°C)",
             "active_control_enabled": "Active curtailment (limit output)",
             "power_limit_setpoint_entity": "Output limit entity (number, W)",
+            "fallback_power_limit_setpoint_entities": "Fallback output-limit entity (number, W, optional)",
             "fallback_power_entities": "Fallback production sensors (W, optional)"
           },
           "data_description": {
             "peak_power_w": "Inverter max power; the curtailment upper bound.",
             "power_entities": "List every production sensor. For inverters with one per string and no total (e.g. Indevolt), add them all — they are summed.",
             "power_limit_setpoint_entity": "number/W the inverter obeys as its output limit (zero-injection curtailment).",
-            "fallback_power_entities": "Read only when none of the production sensors above is available (e.g. the Wi-Fi twin of a Bluetooth sensor). Never added to them, so nothing is counted twice."
+            "fallback_power_limit_setpoint_entities": "Twins of the output-limit entity. The first available receives the limit.",
+            "fallback_power_entities": "Read instead of the production sensors above when none is available or none has reported within the stale delay (300 s by default) — e.g. the Wi-Fi twin of a Bluetooth sensor. Never added to them, so nothing is counted twice."
           }
         }
       },
@@ -558,21 +578,31 @@
             "reserve_soc_setpoint_entity": "Reserve / min-SoC (number %)",
             "ac_charge_limit_w": "AC charge limit (W)",
             "discharge_mirror_group": "Shared-discharge group (e.g. stream)",
+            "fallback_charge_power_setpoint_entities": "Fallback charge setpoint (number, optional)",
+            "fallback_discharge_power_setpoint_entities": "Fallback discharge setpoint (number, optional)",
+            "fallback_mode_setpoint_entities": "Fallback mode setpoint (select, optional)",
             "mppt_peak_power_w": "MPPT: peak power (W)",
             "mppt_power_entities": "MPPT: production sensors (W, summed)",
             "mppt_daily_energy_entity": "MPPT: daily energy",
             "mppt_temperature_entity": "Inverter temperature sensor (°C)",
             "mppt_active_control_enabled": "MPPT: active curtailment",
             "mppt_power_limit_setpoint_entity": "MPPT: output limit entity (number, W)",
+            "mppt_fallback_power_limit_setpoint_entities": "MPPT: fallback output-limit entity (number, W, optional)",
             "extra_soc_entities": "Fallback SoC entities (optional)",
+            "extra_power_entities": "Fallback power entities (optional)",
             "mppt_fallback_power_entities": "MPPT: fallback production sensors (W, optional)"
           },
           "data_description": {
             "power_entity": "Signed battery power. Must be POSITIVE while charging.",
             "mppt_power_entities": "Production sensor(s) of the device's PV input (summed).",
             "mppt_power_limit_setpoint_entity": "number/W to curtail PV output (zero-injection).",
-            "extra_soc_entities": "Used in order when the SoC entity above is unavailable — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
-            "mppt_fallback_power_entities": "Read only when none of the MPPT production sensors above is available (e.g. the Wi-Fi twin of a Bluetooth sensor). Never added to them, so nothing is counted twice."
+            "mppt_fallback_power_limit_setpoint_entities": "Twins of the output-limit entity. The first available receives the limit.",
+            "extra_soc_entities": "Used in order when the SoC entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
+            "extra_power_entities": "Used in order when the power entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same sign (positive = charging), same unit (W).",
+            "mppt_fallback_power_entities": "Read instead of the production sensors above when none is available or none has reported within the stale delay (300 s by default) — e.g. the Wi-Fi twin of a Bluetooth sensor. Never added to them, so nothing is counted twice.",
+            "fallback_charge_power_setpoint_entities": "Twins of the charge setpoint (e.g. the Wi-Fi/cloud number of a Bluetooth one). The first available is written, never several at once.",
+            "fallback_discharge_power_setpoint_entities": "Twins of the discharge setpoint. The first available is written, never several at once.",
+            "fallback_mode_setpoint_entities": "Twins of the mode setpoint. They must offer the same option labels as the main select."
           }
         },
         "reconfigure": {
@@ -608,21 +638,31 @@
             "reserve_soc_setpoint_entity": "Reserve / min-SoC (number %)",
             "ac_charge_limit_w": "AC charge limit (W)",
             "discharge_mirror_group": "Shared-discharge group (e.g. stream)",
+            "fallback_charge_power_setpoint_entities": "Fallback charge setpoint (number, optional)",
+            "fallback_discharge_power_setpoint_entities": "Fallback discharge setpoint (number, optional)",
+            "fallback_mode_setpoint_entities": "Fallback mode setpoint (select, optional)",
             "mppt_peak_power_w": "MPPT: peak power (W)",
             "mppt_power_entities": "MPPT: production sensors (W, summed)",
             "mppt_daily_energy_entity": "MPPT: daily energy",
             "mppt_temperature_entity": "Inverter temperature sensor (°C)",
             "mppt_active_control_enabled": "MPPT: active curtailment",
             "mppt_power_limit_setpoint_entity": "MPPT: output limit entity (number, W)",
+            "mppt_fallback_power_limit_setpoint_entities": "MPPT: fallback output-limit entity (number, W, optional)",
             "extra_soc_entities": "Fallback SoC entities (optional)",
+            "extra_power_entities": "Fallback power entities (optional)",
             "mppt_fallback_power_entities": "MPPT: fallback production sensors (W, optional)"
           },
           "data_description": {
             "power_entity": "Signed battery power. Must be POSITIVE while charging.",
             "mppt_power_entities": "Production sensor(s) of the device's PV input (summed).",
             "mppt_power_limit_setpoint_entity": "number/W to curtail PV output (zero-injection).",
-            "extra_soc_entities": "Used in order when the SoC entity above is unavailable — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
-            "mppt_fallback_power_entities": "Read only when none of the MPPT production sensors above is available (e.g. the Wi-Fi twin of a Bluetooth sensor). Never added to them, so nothing is counted twice."
+            "mppt_fallback_power_limit_setpoint_entities": "Twins of the output-limit entity. The first available receives the limit.",
+            "extra_soc_entities": "Used in order when the SoC entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same unit (%), same scale.",
+            "extra_power_entities": "Used in order when the power entity above is unavailable or frozen (nothing received within the stale delay, 300 s by default) — e.g. the Wi-Fi/cloud twin of a Bluetooth sensor. Same sign (positive = charging), same unit (W).",
+            "mppt_fallback_power_entities": "Read instead of the production sensors above when none is available or none has reported within the stale delay (300 s by default) — e.g. the Wi-Fi twin of a Bluetooth sensor. Never added to them, so nothing is counted twice.",
+            "fallback_charge_power_setpoint_entities": "Twins of the charge setpoint (e.g. the Wi-Fi/cloud number of a Bluetooth one). The first available is written, never several at once.",
+            "fallback_discharge_power_setpoint_entities": "Twins of the discharge setpoint. The first available is written, never several at once.",
+            "fallback_mode_setpoint_entities": "Twins of the mode setpoint. They must offer the same option labels as the main select."
           }
         }
       },

@@ -180,6 +180,15 @@ class BatteryRole:
     extra_soc_entities: tuple[str, ...] = ()
     """Fallback SoC sensors, tried in order after ``soc_entity`` — the first *available*
     one wins. Lets a Wi-Fi/cloud sensor stand in while the primary (e.g. BLE) is down."""
+    fallback_charge_power_setpoint_entities: tuple[str, ...] = ()
+    """Twins of ``charge_power_setpoint_entity`` (e.g. the Wi-Fi/cloud number of a BLE one).
+    The publisher writes the first *available* among the primary then these, never several
+    at once."""
+    fallback_discharge_power_setpoint_entities: tuple[str, ...] = ()
+    """Twins of ``discharge_power_setpoint_entity``, with the same first-available rule."""
+    fallback_mode_setpoint_entities: tuple[str, ...] = ()
+    """Twins of ``mode_setpoint_entity``. They must offer the same option labels as the
+    primary (``charge_mode_option`` / ``discharge_mode_option`` / ``idle_mode_option``)."""
 
     def __post_init__(self) -> None:
         if self.power_entity is None and (
@@ -249,6 +258,9 @@ class MpptRole:
     """
     power_limit_setpoint_entity: str | None = None
     """HA entity (number/input_number) receiving the max output power (W)."""
+    fallback_power_limit_setpoint_entities: tuple[str, ...] = ()
+    """Twins of ``power_limit_setpoint_entity``; the first *available* among the primary
+    then these receives the limit."""
     fallback_power_entities: tuple[str, ...] = ()
     """Production sensors read *instead of* ``power_entities`` when none of those is
     available (summed, like the primary set). Never added to the primary sum, so a

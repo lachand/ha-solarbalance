@@ -885,6 +885,18 @@ def _battery_subentry_schema(d: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 "discharge_mirror_group", default=d.get("discharge_mirror_group", "")
             ): selector.TextSelector(),
+            vol.Optional(
+                "fallback_charge_power_setpoint_entities",
+                default=d.get("fallback_charge_power_setpoint_entities", []),
+            ): _entity_multi("number", "input_number"),
+            vol.Optional(
+                "fallback_discharge_power_setpoint_entities",
+                default=d.get("fallback_discharge_power_setpoint_entities", []),
+            ): _entity_multi("number", "input_number"),
+            vol.Optional(
+                "fallback_mode_setpoint_entities",
+                default=d.get("fallback_mode_setpoint_entities", []),
+            ): _entity_multi("select", "input_select"),
         }
     )
 
@@ -921,6 +933,9 @@ _BATTERY_ROLE_KEYS = (
     "reserve_soc_setpoint_entity",
     "ac_charge_limit_w",
     "discharge_mirror_group",
+    "fallback_charge_power_setpoint_entities",
+    "fallback_discharge_power_setpoint_entities",
+    "fallback_mode_setpoint_entities",
 )
 
 
@@ -1394,6 +1409,10 @@ def _mppt_subentry_schema(d: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 "power_limit_setpoint_entity", default=m.get("power_limit_setpoint_entity", "")
             ): _entity("number", "input_number"),
+            vol.Optional(
+                "fallback_power_limit_setpoint_entities",
+                default=m.get("fallback_power_limit_setpoint_entities", []),
+            ): _entity_multi("number", "input_number"),
         }
     )
 
@@ -1405,6 +1424,7 @@ _MPPT_ROLE_KEYS = (
     "temperature_entity",
     "active_control_enabled",
     "power_limit_setpoint_entity",
+    "fallback_power_limit_setpoint_entities",
 )
 
 
@@ -1576,6 +1596,10 @@ def _battery_mppt_subentry_schema(d: dict[str, Any]) -> vol.Schema:
                 "mppt_power_limit_setpoint_entity",
                 default=m.get("power_limit_setpoint_entity", ""),
             ): _entity("number", "input_number"),
+            vol.Optional(
+                "mppt_fallback_power_limit_setpoint_entities",
+                default=m.get("fallback_power_limit_setpoint_entities", []),
+            ): _entity_multi("number", "input_number"),
         }
     )
     return vol.Schema(fields)
@@ -1588,6 +1612,7 @@ _MPPT_PREFIXED = {
     "mppt_temperature_entity": "temperature_entity",
     "mppt_active_control_enabled": "active_control_enabled",
     "mppt_power_limit_setpoint_entity": "power_limit_setpoint_entity",
+    "mppt_fallback_power_limit_setpoint_entities": "fallback_power_limit_setpoint_entities",
 }
 
 

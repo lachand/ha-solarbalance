@@ -19,7 +19,7 @@ ceiling it is never told to charge.
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from homeassistant.core import HomeAssistant
 
@@ -69,6 +69,11 @@ class _Managed:
     # charging, or raise it to ``charge_ceiling_pct`` to allow it. None = no gate.
     charge_limit_entity: str | None = None
     charge_ceiling_pct: float = 100.0
+    # Twin entities (e.g. the Wi-Fi number of a BLE one): the first available among the
+    # primary then these is the one written, resolved each tick by ``_resolve``.
+    charge_twins: tuple[str, ...] = ()
+    discharge_twins: tuple[str, ...] = ()
+    mode_twins: tuple[str, ...] = ()
 
 
 class ActiveControlPublisher:
@@ -98,6 +103,9 @@ class ActiveControlPublisher:
                     if battery.charge_ceiling_soc_pct is not None
                     else battery.soc_max_pct
                 ),
+                charge_twins=battery.fallback_charge_power_setpoint_entities,
+                discharge_twins=battery.fallback_discharge_power_setpoint_entities,
+                mode_twins=battery.fallback_mode_setpoint_entities,
             )
         self._managed = managed
         # Groups whose discharge is a shared total mirrored to each member (e.g. the two
@@ -106,6 +114,9 @@ class ActiveControlPublisher:
         for name, m in managed.items():
             if m.discharge_mirror_group:
                 self._discharge_groups.setdefault(m.discharge_mirror_group, []).append(name)
+        # Slot ("<device>/charge"...) -> entity currently written, to log a switch and to
+        # forget the write latch of the entity we switch to (its device may have reverted).
+        self._active_entity: dict[str, str] = {}
         # device_name -> PV output-limit entity (curtailable micro-inverters)
         self._pv_limit_entities: dict[str, str] = {
             device.name: device.mppt.power_limit_setpoint_entity
@@ -113,6 +124,11 @@ class ActiveControlPublisher:
             if device.mppt is not None
             and device.mppt.active_control_enabled
             and device.mppt.power_limit_setpoint_entity is not None
+        }
+        self._pv_limit_twins: dict[str, tuple[str, ...]] = {
+            device.name: device.mppt.fallback_power_limit_setpoint_entities
+            for device in devices
+            if device.mppt is not None and device.name in self._pv_limit_entities
         }
         # device_name -> backup-reserve / min-SoC setpoint entity (% number)
         self._reserve_entities: dict[str, str] = {
@@ -125,9 +141,10 @@ class ActiveControlPublisher:
         # A mode-switch (solar-first) battery in self_powered follows the real house load
         # with its base-load setpoint: re-asserting our value there fights its regulation.
         self._device_modulated: set[str] = {
-            m.discharge_entity
+            eid
             for m in managed.values()
             if m.mode_entity is not None and m.discharge_entity is not None
+            for eid in (m.discharge_entity, *m.discharge_twins)
         }
         self._last_power: dict[str, float] = {}
         self._last_mode: dict[str, str] = {}
@@ -229,8 +246,11 @@ class ActiveControlPublisher:
         physical limit (``unalloc`` never reflecting the clamp). Reading it back into the
         allocation keeps ``unalloc`` — and the anti-windup — honest.
         """
-        m = self._managed.get(device_name)
-        if m is None or m.charge_entity is None:
+        base = self._managed.get(device_name)
+        if base is None:
+            return None
+        m = self._with_live_entities(device_name, base)
+        if m.charge_entity is None:
             return None
         state = self._hass.states.get(m.charge_entity)
         attrs = getattr(state, "attributes", None)
@@ -278,7 +298,11 @@ class ActiveControlPublisher:
         """Write per-inverter output-power limits (W) for PV curtailment."""
         for name, entity_id in self._pv_limit_entities.items():
             if name in limit_by_device:
-                await self._write_power(entity_id, limit_by_device[name])
+                target = (
+                    self._resolve(f"{name}/pv_limit", entity_id, self._pv_limit_twins[name])
+                    or entity_id
+                )
+                await self._write_power(target, limit_by_device[name])
 
     async def verify_writes(self) -> None:
         """Re-assert any power setpoint whose actual reading drifted from what we sent.
@@ -384,7 +408,8 @@ class ActiveControlPublisher:
                     discharge[n] = total
         self._last_setpoints = {n: (charge[n], discharge[n]) for n in self._managed}
         # Phase 3 — write.
-        for name, m in self._managed.items():
+        for name, base in self._managed.items():
+            m = self._with_live_entities(name, base)
             charge_w, discharge_w = charge[name], discharge[name]
             _LOGGER.debug(
                 "active-control %s: alloc=%+.0fW soc=%s -> charge=%.0fW discharge=%.0fW",
@@ -566,6 +591,43 @@ class ActiveControlPublisher:
             return self._last_mode.get(entity_id) == option
         return state.state == option
 
+    def _with_live_entities(self, name: str, m: _Managed) -> _Managed:
+        """``m`` with each twinned setpoint entity swapped for the one to write now."""
+        if not (m.charge_twins or m.discharge_twins or m.mode_twins):
+            return m
+        return replace(
+            m,
+            charge_entity=self._resolve(f"{name}/charge", m.charge_entity, m.charge_twins),
+            discharge_entity=self._resolve(
+                f"{name}/discharge", m.discharge_entity, m.discharge_twins
+            ),
+            mode_entity=self._resolve(f"{name}/mode", m.mode_entity, m.mode_twins),
+        )
+
+    def _resolve(self, slot: str, primary: str | None, twins: Sequence[str]) -> str | None:
+        """First entity of ``primary`` then ``twins`` that exists and is available.
+
+        Falls back to the primary when none is, so nothing changes for a setpoint without
+        twins, and the usual "skip, entity unavailable" path still applies. A switch is
+        logged and forgets the new entity's write latch: its device may have reverted
+        while it was not the one being driven.
+        """
+        if primary is None or not twins:
+            return primary
+        chosen = primary
+        for eid in (primary, *twins):
+            state = self._hass.states.get(eid)
+            if state is not None and state.state not in ("unknown", "unavailable"):
+                chosen = eid
+                break
+        previous = self._active_entity.get(slot, primary)
+        if chosen != previous:
+            _LOGGER.info("Active control: %s now written to %s (was %s)", slot, chosen, previous)
+            self._last_power.pop(chosen, None)
+            self._last_mode.pop(chosen, None)
+        self._active_entity[slot] = chosen
+        return chosen
+
     def _entity_available(self, entity_id: str) -> bool:
         """False when the target entity is explicitly unavailable/unknown.
 
@@ -580,7 +642,8 @@ class ActiveControlPublisher:
 
     async def reset(self) -> None:
         """Command all managed power setpoints to 0 W (e.g. when suspended)."""
-        for m in self._managed.values():
+        for name, base in self._managed.items():
+            m = self._with_live_entities(name, base)
             if m.discharge_entity is not None:
                 await self._write_power(m.discharge_entity, 0.0)
             if m.charge_entity is not None:

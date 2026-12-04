@@ -23,6 +23,7 @@ from ..core.models import (
     LoadState,
     Meter,
     MeterKind,
+    MpptRole,
     MpptState,
     PowerSignConvention,
     Snapshot,
@@ -309,11 +310,30 @@ class EntityReader:
         return ages
 
     def _read_first_available(self, entity_ids: Sequence[str]) -> float | None:
+        """First candidate that is available *and* fresh, else the first available.
+
+        A BLE link that drops often leaves its sensor holding the last value instead of
+        going ``unavailable``; a Wi-Fi twin listed after it then takes over once the
+        primary has not reported for ``noncontrollable_stale_s``. When every candidate is
+        stale the first available one still wins, so a quiet install behaves as before.
+        """
+        first: float | None = None
         for eid in entity_ids:
             value = self._read_float(eid, default=None)
-            if value is not None:
+            if value is None:
+                continue
+            if first is None:
+                first = value
+            if len(entity_ids) == 1 or self._is_fresh(eid):
                 return value
-        return None
+        return first
+
+    def _is_fresh(self, entity_id: str) -> bool:
+        """True when the integration wrote the entity within the stale window."""
+        if self._stale_s <= 0:
+            return True
+        age = self._entity_age_s(entity_id, reported=True)
+        return age is not None and age <= self._stale_s
 
     def _read_all_available(self, entity_ids: Sequence[str]) -> list[float]:
         return [v for eid in entity_ids if (v := self._read_float(eid, default=None)) is not None]
@@ -337,6 +357,28 @@ class EntityReader:
         discharge = self._read_float(battery.discharge_power_entity, default=0.0) or 0.0
         return charge - discharge
 
+    def _read_mppt_readings(self, mppt: MpptRole) -> list[float]:
+        """Production readings: the primary set, or the fallback twin when it is down.
+
+        The fallback replaces the primary (never adds to it, so a Wi-Fi twin of a BLE
+        sensor is not counted twice) when no primary sensor reads back, or when none of
+        them has reported lately while a fallback sensor has.
+        """
+        primary = [e for e in mppt.power_entities if self._read_float(e, default=None) is not None]
+        fallback = [
+            e for e in mppt.fallback_power_entities if self._read_float(e, default=None) is not None
+        ]
+        use = primary
+        if fallback and (
+            not primary
+            or (
+                not any(self._is_fresh(e) for e in primary)
+                and any(self._is_fresh(e) for e in fallback)
+            )
+        ):
+            use = fallback
+        return self._read_all_available(use)
+
     def _read_mppts(self) -> tuple[MpptState, ...]:
         states: list[MpptState] = []
         for device in self._devices:
@@ -345,9 +387,7 @@ class EntityReader:
             # Sum every declared production sensor (inverters that expose one entity per
             # string, e.g. Indevolt). Available as long as at least one reads back, so a
             # single sensor blip undercounts briefly rather than zeroing the whole array.
-            readings = self._read_all_available(device.mppt.power_entities)
-            if not readings:
-                readings = self._read_all_available(device.mppt.fallback_power_entities)
+            readings = self._read_mppt_readings(device.mppt)
             temperature = (
                 self._read_float(device.mppt.temperature_entity, default=None)
                 if device.mppt.temperature_entity
