@@ -37,6 +37,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta94] — 2026-12-04
+
+### Added
+
+- **Secours des entités de commande : le jumeau Wi-Fi reçoit les consignes quand le Bluetooth est
+  coupé.** Nouveaux champs (YAML et UI, batterie, MPPT seul et batterie+MPPT) :
+  `fallback_charge_power_setpoint_entities`, `fallback_discharge_power_setpoint_entities`,
+  `fallback_mode_setpoint_entities` et `fallback_power_limit_setpoint_entities` (limite de sortie
+  MPPT). Le premier jumeau *disponible* parmi le principal puis ceux-ci est écrit, jamais
+  plusieurs à la fois ; la bascule est journalisée et le principal reprend dès qu'il revient.
+  Les jumeaux d'un sélecteur de mode doivent proposer les mêmes libellés d'option.
+
+### Changed
+
+- **Le secours de lecture bascule aussi sur une valeur figée.** Le SoC batterie, la puissance
+  batterie et la production MPPT passent au jumeau quand le principal n'a rien rapporté depuis le
+  délai de péremption (300 s par défaut), pas seulement quand il devient `unavailable`. Si tout est
+  figé, la valeur du principal est conservée.
+
+### Fixed
+
+- Le champ « Entités puissance de secours » (`extra_power_entities` de la batterie) n'avait aucun
+  libellé dans l'UI ; libellés et descriptions ajoutés (fr/en).
+
 ## [2.0.8-beta93] — 2026-11-06
 
 ### Fixed
