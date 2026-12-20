@@ -216,7 +216,7 @@ from .core.counterfactual import Counterfactual, CounterfactualResult
 from .core.energy import DailyEnergyAccumulator
 from .core.event_log import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, EventLog
 from .core.explain import Explanation, explain_tick
-from .core.filters import AdaptiveVolatilityDamper, RollingMedian
+from .core.filters import AdaptiveVolatilityDamper, RollingMedian, export_priority
 from .core.forecast import (
     ForecastConfig,
     aggregate_battery_constraints,
@@ -2011,8 +2011,13 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         grid_filtered_w = self._grid_filter.update(plausible.grid_w)
         if self._grid_damper is not None:
             # Smooth more when volatile (motor loads) so the loop tracks the slow
-            # average and the grid absorbs the fast swings instead of yoyoing.
-            grid_filtered_w = self._grid_damper.update(grid_filtered_w)
+            # average and the grid absorbs the fast swings instead of yoyoing — except
+            # for a real export, which must be answered at once.
+            grid_filtered_w = export_priority(
+                plausible.grid_w,
+                self._grid_damper.update(grid_filtered_w),
+                self._zi_hysteresis_w,
+            )
         grid_l1_filtered = (
             self._grid_filter_l1.update(snapshot.grid_power_l1_w)
             if snapshot.grid_power_l1_w is not None

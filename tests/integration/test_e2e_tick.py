@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from custom_components.solarbalance import COORDINATOR_KEY, YAML_CONFIG_KEY
 from custom_components.solarbalance.const import (
     CONF_ACTIVE_CONTROL_ENABLED,
+    CONF_ACTUATOR_LAG_S,
     CONF_LOAD_CONTROL_ENABLED,
     CONF_MAX_RAMP_W,
     CONF_PV_DROP_COMPENSATION_ENABLED,
@@ -856,3 +857,61 @@ async def test_load_step_with_a_delayed_actuator_does_not_export(hass: HomeAssis
     print("GRID", [round(g) for g in grid_history[:14]])
     assert min(grid_history) > -300.0, f"exported {min(grid_history):.0f} W"
     assert abs(grid_history[-1]) < 150.0
+
+
+@pytest.mark.asyncio
+async def test_load_switching_off_is_answered_without_a_long_export(hass: HomeAssistant) -> None:
+    """A ~1 kW radiator cycling off (2026-12-20 16:11: -785 W, cut over ~40 s because the
+    volatility damper smoothed the real step away). The export must be short."""
+    delay_ticks = 2
+    devices = [
+        Device(
+            name="stream",
+            battery=BatteryRole(
+                capacity_kwh=2.0,
+                max_charge_power_w=1050,
+                max_discharge_power_w=2300,
+                soc_entity="sensor.stream_soc",
+                power_entity="sensor.stream_power",
+                controllable=True,
+                active_control_enabled=True,
+                charge_power_setpoint_entity="number.stream_charge",
+                discharge_power_setpoint_entity="number.stream_discharge",
+                mode_setpoint_entity="select.stream_mode",
+            ),
+        ),
+    ]
+    meters = [Meter(name="pdl", kind=MeterKind.PDL, power_entity="sensor.grid_power")]
+    hass.data.setdefault(DOMAIN, {})[YAML_CONFIG_KEY] = (devices, meters, [], None, None)
+    hass.states.async_set("sensor.grid_power", "1000")
+    hass.states.async_set("sensor.stream_soc", "60")
+    hass.states.async_set("sensor.stream_power", "0")
+    hass.states.async_set("select.stream_mode", "self_powered")
+    async_mock_service(hass, "number", "set_value")
+    async_mock_service(hass, "select", "select_option")
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={**_ENTRY_DATA, CONF_MAX_RAMP_W: 800, CONF_ACTUATOR_LAG_S: 20}
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: SolarBalanceCoordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+
+    commands: list[float] = []
+    exported_wh = 0.0
+    for tick in range(60):
+        house_w = 1000.0 if tick < 25 else 0.0
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        commands.append(max(0.0, -(coordinator._last_total_power_w or 0.0)))
+        delivered_w = commands[-1 - delay_ticks] if len(commands) > delay_ticks else 0.0
+        grid_w = house_w - delivered_w
+        if tick >= 25:
+            exported_wh += max(0.0, -grid_w) * 10.0 / 3600.0
+        hass.states.async_set("sensor.grid_power", f"{grid_w:.1f}")
+        hass.states.async_set("sensor.stream_power", f"{-delivered_w:.1f}")
+
+    # The step is seen at tick 26: the discharge must be cut at once (more than halved),
+    # not after the damper and the median have smoothed the step away.
+    assert commands[26] < 0.5 * commands[25]
+    assert exported_wh < 14.0, f"exported {exported_wh:.1f} Wh after the load stopped"

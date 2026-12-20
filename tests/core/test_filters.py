@@ -2,7 +2,11 @@
 
 import pytest
 
-from custom_components.solarbalance.core.filters import AdaptiveVolatilityDamper, RollingMedian
+from custom_components.solarbalance.core.filters import (
+    AdaptiveVolatilityDamper,
+    RollingMedian,
+    export_priority,
+)
 
 
 def test_window_one_is_passthrough() -> None:
@@ -77,3 +81,22 @@ def test_damper_responsive_when_calm() -> None:
 def test_damper_invalid_params_rejected(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         AdaptiveVolatilityDamper(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("reading_w", "damped_w", "expected_w"),
+    [
+        # Real export hidden by the damper: the raw reading wins.
+        (-785.0, -80.0, -785.0),
+        # Import, however large, stays smoothed.
+        (900.0, 300.0, 300.0),
+        # Export inside the dead-band is noise.
+        (-30.0, 10.0, 10.0),
+        # The damper already reports more export than the median: keep it.
+        (-200.0, -600.0, -600.0),
+    ],
+)
+def test_export_priority_never_lets_the_damper_hide_a_real_export(
+    reading_w: float, damped_w: float, expected_w: float
+) -> None:
+    assert export_priority(reading_w, damped_w, 50.0) == expected_w

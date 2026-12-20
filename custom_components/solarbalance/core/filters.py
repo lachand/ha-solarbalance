@@ -82,3 +82,29 @@ class AdaptiveVolatilityDamper:
         alpha = self._calm_alpha + (self._volatile_alpha - self._calm_alpha) * frac
         self._smoothed += alpha * (value - self._smoothed)
         return self._smoothed
+
+
+def export_priority(reading_w: float, damped_w: float, hysteresis_w: float) -> float:
+    """Never let the median / volatility damper hide a real export.
+
+    The grid signal is smoothed twice (3-sample median, then a volatility damper that
+    smooths heavily when the signal is volatile) and a genuine load step looks exactly
+    like that: observed 2026-12-20 16:11 the meter read -785 W while the smoothed value
+    kept the loop from cutting the discharge for ~40 s. Imports may be smoothed freely —
+    a late reaction costs a few watt-hours of import. An export beyond the dead-band is
+    passed through as read: the reading has already been through the plausibility check
+    (an export the PV and the commanded discharge cannot explain never gets here), and
+    answering a spurious one only trims the discharge for a tick.
+
+    Args:
+        reading_w: Plausibility-checked grid power, before the median (positive = import).
+        damped_w: The same after median and damper.
+        hysteresis_w: Zero-injection dead-band (W, ≥ 0).
+
+    Returns:
+        ``reading_w`` when it is an export beyond the dead-band and more negative than the
+        smoothed value, else ``damped_w``.
+    """
+    if reading_w < -hysteresis_w and reading_w < damped_w:
+        return reading_w
+    return damped_w
