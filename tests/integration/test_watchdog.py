@@ -15,11 +15,22 @@ def _hass(states: dict[str, object]) -> MagicMock:
 
 
 def _fresh(value: str = "100") -> SimpleNamespace:
-    return SimpleNamespace(state=value, last_updated=datetime.now(UTC))
+    now = datetime.now(UTC)
+    return SimpleNamespace(state=value, last_updated=now, last_reported=now)
 
 
 def _old(value: str = "100") -> SimpleNamespace:
-    return SimpleNamespace(state=value, last_updated=datetime.now(UTC) - timedelta(seconds=600))
+    then = datetime.now(UTC) - timedelta(seconds=600)
+    return SimpleNamespace(state=value, last_updated=then, last_reported=then)
+
+
+def _unchanged_but_reported(value: str = "34") -> SimpleNamespace:
+    # A BLE state of charge parked between two 1 % steps: value unchanged for 10 min, yet
+    # the integration keeps writing it.
+    now = datetime.now(UTC)
+    return SimpleNamespace(
+        state=value, last_updated=now - timedelta(seconds=600), last_reported=now
+    )
 
 
 def test_optional_unavailable_is_not_a_fault() -> None:
@@ -60,3 +71,15 @@ def test_off_optional_is_logged_once_not_every_tick(caplog) -> None:
         wd.check(["sensor.pdl"], [], ["sensor.mppt"])
         wd.check(["sensor.pdl"], [], ["sensor.mppt"])
     assert caplog.text.count("off (expected") == 1  # edge-triggered: once, not per tick
+
+
+def test_a_monitored_value_that_is_unchanged_but_still_reported_is_alive() -> None:
+    states = {"sensor.pdl": _fresh(), "sensor.soc": _unchanged_but_reported()}
+    r = EntityWatchdog(_hass(states)).check(["sensor.pdl"], ["sensor.soc"], [])
+    assert "sensor.soc" not in r.stale_entities
+
+
+def test_a_critical_entity_must_still_change() -> None:
+    states = {"sensor.pdl": _unchanged_but_reported("0")}
+    r = EntityWatchdog(_hass(states)).check(["sensor.pdl"], [], [])
+    assert r.is_degraded is True

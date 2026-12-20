@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +46,21 @@ class EntityWatchdog:
         self._timeout = timedelta(seconds=timeout_s)
         # Last-seen status per entity ("ok" / "off" / "stale"), for edge-triggered logs.
         self._prev: dict[str, str] = {}
+
+    @staticmethod
+    def _last_seen(state: State, is_critical: bool) -> datetime:
+        """When the entity last proved it is alive.
+
+        ``last_updated`` only moves when the *value* changes. A BLE state of charge moves in
+        1 % steps, so a healthy battery sat for minutes at a time and the watchdog reported
+        it stale (148 warnings in 3 days). ``last_reported`` advances on every write of the
+        state, changed or not, and is the right liveness signal for a monitored sensor.
+        A critical entity (the grid meter) keeps the strict rule: it must change, or its
+        link is considered dead and regulation degrades.
+        """
+        if is_critical:
+            return state.last_updated
+        return max(state.last_updated, state.last_reported)
 
     def check(
         self,
@@ -84,7 +99,9 @@ class EntityWatchdog:
             is_optional = entity_id in optional_set and not is_critical
 
             off = state is None or state.state in _UNAVAILABLE_STATES
-            stale = state is not None and (now - state.last_updated) > self._timeout
+            stale = (
+                state is not None and (now - self._last_seen(state, is_critical)) > self._timeout
+            )
 
             if is_optional:
                 # Powered down (missing/unavailable) is normal; a frozen value is not.

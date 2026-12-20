@@ -115,3 +115,35 @@ def test_battery_staleness_still_reads_last_updated() -> None:
         {"sensor.soc": _state(34, 400, reported_age_s=5), "sensor.pow": _state(-100, 5)}
     )
     assert reader._read_batteries()[0].stale is True
+
+
+def _ble_device() -> Device:
+    return Device(
+        name="ble",
+        battery=BatteryRole(
+            capacity_kwh=2.0,
+            max_charge_power_w=1000,
+            max_discharge_power_w=1000,
+            soc_entity="sensor.soc",
+            power_entity="sensor.pow",
+            soc_min_pct=10,
+            controllable=True,
+        ),
+    )
+
+
+def test_controllable_battery_soc_parked_between_1_percent_steps_is_not_stale() -> None:
+    # A STREAM over BLE moves its SoC in 1 % steps: unchanged for 10 min, still reported.
+    states = {"sensor.soc": _state(34, 600, reported_age_s=5), "sensor.pow": _state(-100, 5)}
+    reader = EntityReader(
+        MagicMock(), [_ble_device()], [], state_getter=lambda eid: states.get(eid)
+    )
+    assert reader._read_batteries()[0].stale is False
+
+
+def test_controllable_battery_soc_no_longer_reported_is_stale() -> None:
+    states = {"sensor.soc": _state(34, 600), "sensor.pow": _state(-100, 5)}
+    reader = EntityReader(
+        MagicMock(), [_ble_device()], [], state_getter=lambda eid: states.get(eid)
+    )
+    assert reader._read_batteries()[0].stale is True

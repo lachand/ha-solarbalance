@@ -214,10 +214,15 @@ class EntityReader:
         """
         if self._stale_s <= 0:
             return (None, None)
+        # A controllable battery is read over a live local link (BLE) whose SoC moves in 1 %
+        # steps: its unchanged value is not evidence of a dead link, so judge it on when the
+        # state was last *reported*. A cloud battery keeps replaying its last SoC after it is
+        # unplugged, so there an unchanged value does read as frozen (``last_updated``).
+        by_report = bool(getattr(battery, "controllable", False))
         soc_ages = [
             age
             for e in getattr(battery, "soc_entities", ())
-            for age in (self._entity_age_s(e),)
+            for age in (self._entity_age_s(e, reported=by_report),)
             if age is not None
         ]
         soc_age = min(soc_ages) if soc_ages else None
