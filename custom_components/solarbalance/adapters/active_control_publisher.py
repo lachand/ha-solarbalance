@@ -48,6 +48,11 @@ _WRITE_LOST_W = 10.0
 # can take arbitrarily long and the whole coordinator tick (grid regulation included) waits
 # with it; bound it and retry next tick instead.
 _BLOCKING_CALL_TIMEOUT_S = 8.0
+
+# Mode-switch batteries: attempts to zero the opposite direction before carrying on, and
+# the ticks to wait after giving up before trying to zero it again.
+_MAX_ZEROING_ATTEMPTS = 3
+_ZEROING_PAUSE_TICKS = 60
 # Charge-gate hysteresis (for a charge-only station whose charge-power slider floors at
 # 100 W): open the gate (allow charging) above _ON, close it (stop via the SoC limit)
 # below _OFF, hold in between — so a charge target hovering near zero doesn't flap the
@@ -218,6 +223,7 @@ class ActiveControlPublisher:
         # that didn't stick, e.g. a STREAM base_load the box reverts). For the health card.
         self._verify_failures: dict[str, float] = {}
         self._adopted_setpoints: dict[str, float] = {}
+        self._zeroing_attempts: dict[str, int] = {}
 
     @property
     def enabled(self) -> bool:
@@ -558,10 +564,31 @@ class ActiveControlPublisher:
                 opp_state.state if opp_state else "-",
             )
         # 1. Zero the opposite direction first; stop until it actually reads 0.
-        if m.mode_zeroes_opposite and opposite is not None and self._reads_nonzero(opposite):
-            _LOGGER.debug("mode-battery: step 1 — zero opposite %s", opposite)
-            await self._write_power(opposite, 0.0, force=True, blocking=True)
-            return
+        if m.mode_zeroes_opposite and opposite is not None:
+            if not self._reads_nonzero(opposite):
+                self._zeroing_attempts.pop(opposite, None)
+            elif self._zeroing_attempts.get(opposite, 0) < _MAX_ZEROING_ATTEMPTS:
+                self._zeroing_attempts[opposite] = self._zeroing_attempts.get(opposite, 0) + 1
+                _LOGGER.debug("mode-battery: step 1 — zero opposite %s", opposite)
+                await self._write_power(opposite, 0.0, force=True, blocking=True)
+                return
+            elif self._zeroing_attempts[opposite] == _MAX_ZEROING_ATTEMPTS:
+                # The box keeps re-imposing this value (a STREAM puts its base load back
+                # on its own). Holding step 3 back forever means the charge setpoint is
+                # never written and the surplus goes to the grid: carry on and retry the
+                # zeroing only after a long pause.
+                _LOGGER.warning(
+                    "Active control: %s keeps reading non-zero after %d zeroing writes — "
+                    "continuing with the %s setpoint",
+                    opposite,
+                    _MAX_ZEROING_ATTEMPTS,
+                    option,
+                )
+                self._zeroing_attempts[opposite] = _MAX_ZEROING_ATTEMPTS + _ZEROING_PAUSE_TICKS
+            else:
+                self._zeroing_attempts[opposite] -= 1
+                if self._zeroing_attempts[opposite] == _MAX_ZEROING_ATTEMPTS:
+                    self._zeroing_attempts[opposite] = 0
         # 2. Switch the strategy; stop until the box reports it (it may revert alone).
         if not self._mode_is(m.mode_entity, option):
             _LOGGER.debug("mode-battery: step 2 — switch %s -> %s", m.mode_entity, option)

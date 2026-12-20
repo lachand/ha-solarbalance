@@ -759,3 +759,25 @@ async def test_a_blocking_write_that_never_returns_does_not_stall_the_tick(
     pub = ActiveControlPublisher(hass, [_stream_like()])
     # The strategy is not the discharge one yet, so step 2 issues a blocking mode switch.
     await asyncio.wait_for(pub.apply({"stream": -275.0}, {"stream": 50.0}), timeout=2.0)
+
+
+async def test_a_base_load_the_box_keeps_reimposing_does_not_block_the_charge_forever() -> None:
+    # 2026-12: the STREAM puts its base load back on its own, so step 1 (zero the
+    # opposite direction) never completed and charging_power_limit stayed at 0 while the
+    # surplus went to the grid. After a few attempts the sequence must carry on.
+    from types import SimpleNamespace
+
+    hass = _hass()
+    st = {"number.dis": 100.0, "select.strat": "scheduled", "number.chg": 0.0}
+    hass.states.get = lambda eid: SimpleNamespace(state=str(st[eid])) if eid in st else None
+    pub = ActiveControlPublisher(hass, [_mode_device()])
+
+    zeroing = [("number", "set_value", {"entity_id": "number.dis", "value": 0.0})]
+    for _ in range(3):
+        hass.services.async_call.reset_mock()
+        await pub.apply({"s": 600.0}, {"s": 50.0})
+        assert _calls(hass) == zeroing
+
+    hass.services.async_call.reset_mock()
+    await pub.apply({"s": 600.0}, {"s": 50.0})
+    assert _calls(hass) == [("number", "set_value", {"entity_id": "number.chg", "value": 600.0})]
