@@ -333,6 +333,15 @@ class TestSlewLimit:
     def test_small_change_within_limit_unchanged(self) -> None:
         assert apply_slew_limit(300.0, 100.0, 800.0) == pytest.approx(300.0)
 
+    @pytest.mark.parametrize(
+        ("target_w", "expected_w"),
+        [(2000.0, 2000.0), (-2000.0, -700.0)],
+    )
+    def test_unlimited_up_lifts_only_the_ceiling(self, target_w: float, expected_w: float) -> None:
+        assert apply_slew_limit(target_w, 100.0, 800.0, unlimited_up=True) == pytest.approx(
+            expected_w
+        )
+
     def test_oscillation_is_damped_over_ticks(self) -> None:
         # A command oscillating between +2000 and -2000 is ramp-limited so the
         # actual command crawls instead of slamming between extremes.

@@ -308,6 +308,9 @@ _EQ_PV_RELAX_DWELL_TICKS = 6
 # the box is slow over BLE, so a just-sent value needs time to read back.
 _ADOPT_TOLERANCE_W = 50.0
 _LOOP_DEADTIME_S = 10.0
+# Gain on a grid export in velocity form: the in-flight prediction already stops the
+# command from being integrated twice, so the answer to an export need not be softened.
+_EXPORT_KP = 1.0
 
 
 def _pending_window_ticks(tick_s: float) -> int:
@@ -834,7 +837,12 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             )
             self._zi_state = PerPhaseZeroInjectionState()
         else:
-            self._zi_controller = ZeroInjectionController(kp=zi_kp, ki=0.0, hysteresis_w=hysteresis)
+            self._zi_controller = ZeroInjectionController(
+                kp=zi_kp,
+                ki=0.0,
+                hysteresis_w=hysteresis,
+                export_kp=_EXPORT_KP if self._velocity_form_zi else None,
+            )
         self._zi_setpoint_w = float(cfg.get(CONF_ZERO_INJECTION_SETPOINT_W, 0))
         self._tick_s = tick
         # Balance-point hysteresis: the deadband is memoryless, so an error hovering
@@ -2508,7 +2516,14 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
 
         # Slew-rate limit: cap how far the command may move per tick. Hard safety
         # belt against limit cycles given the battery's actuation lag.
-        total_power_w = apply_slew_limit(total_power_w, self._last_total_power_w, self._max_ramp_w)
+        exporting = (
+            self._velocity_form_zi
+            and zi_regulating
+            and grid_filtered_w - effective_setpoint_w < -self._zi_hysteresis_w
+        )
+        total_power_w = apply_slew_limit(
+            total_power_w, self._last_total_power_w, self._max_ramp_w, unlimited_up=exporting
+        )
 
         # Dispatch loads using the unallocated surplus
         battery_states = {b.device_name: b for b in snapshot.batteries}

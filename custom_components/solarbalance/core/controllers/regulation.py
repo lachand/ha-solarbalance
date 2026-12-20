@@ -335,16 +335,20 @@ def apply_slew_limit(
     target_w: float,
     last_target_w: float | None,
     max_ramp_w: float,
+    *,
+    unlimited_up: bool = False,
 ) -> float:
     """Clamp ``target_w`` to within ``max_ramp_w`` of the previous command.
 
     Returns ``target_w`` unchanged when the limit is disabled (``max_ramp_w <=
     0``) or there is no previous command yet (``last_target_w is None``).
+    ``unlimited_up`` lifts the ceiling only (towards charge / less discharge), used to
+    answer a grid export at once while still limiting how fast discharge may grow.
     """
     if max_ramp_w <= 0 or last_target_w is None:
         return target_w
     lo = last_target_w - max_ramp_w
-    hi = last_target_w + max_ramp_w
+    hi = float("inf") if unlimited_up else last_target_w + max_ramp_w
     return max(lo, min(hi, target_w))
 
 

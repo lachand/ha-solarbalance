@@ -913,3 +913,63 @@ async def test_load_switching_off_is_answered_without_a_long_export(hass: HomeAs
     # not after the damper and the median have smoothed the step away.
     assert commands[26] < 0.5 * commands[25]
     assert exported_wh < 14.0, f"exported {exported_wh:.1f} Wh after the load stopped"
+
+
+@pytest.mark.asyncio
+async def test_load_switching_off_with_a_slow_ramping_actuator(hass: HomeAssistant) -> None:
+    """The 2026-12-20 16:40 OFF: the STREAM took ~35 s to ramp down, the command was capped
+    by kp and max_ramp and the in-flight prediction then held the correction at zero, so a
+    ~450 W export lasted 30 s. An export is answered in full, and not overshot into import."""
+    delay_ticks = 1
+    ramp_w_per_tick = 150.0
+    devices = [
+        Device(
+            name="stream",
+            battery=BatteryRole(
+                capacity_kwh=2.0,
+                max_charge_power_w=1050,
+                max_discharge_power_w=2300,
+                soc_entity="sensor.stream_soc",
+                power_entity="sensor.stream_power",
+                controllable=True,
+                active_control_enabled=True,
+                charge_power_setpoint_entity="number.stream_charge",
+                discharge_power_setpoint_entity="number.stream_discharge",
+                mode_setpoint_entity="select.stream_mode",
+            ),
+        ),
+    ]
+    meters = [Meter(name="pdl", kind=MeterKind.PDL, power_entity="sensor.grid_power")]
+    hass.data.setdefault(DOMAIN, {})[YAML_CONFIG_KEY] = (devices, meters, [], None, None)
+    hass.states.async_set("sensor.grid_power", "1000")
+    hass.states.async_set("sensor.stream_soc", "60")
+    hass.states.async_set("sensor.stream_power", "0")
+    hass.states.async_set("select.stream_mode", "self_powered")
+    async_mock_service(hass, "number", "set_value")
+    async_mock_service(hass, "select", "select_option")
+    entry = MockConfigEntry(domain=DOMAIN, data=_ENTRY_DATA)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: SolarBalanceCoordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+
+    commands: list[float] = []
+    delivered_w = 0.0
+    exported_wh = 0.0
+    imported_wh = 0.0
+    for tick in range(70):
+        house_w = 1000.0 if tick < 30 else 0.0
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        commands.append(max(0.0, -(coordinator._last_total_power_w or 0.0)))
+        wanted_w = commands[-1 - delay_ticks] if len(commands) > delay_ticks else 0.0
+        delivered_w += max(-ramp_w_per_tick, min(ramp_w_per_tick, wanted_w - delivered_w))
+        grid_w = house_w - delivered_w
+        if tick >= 30:
+            exported_wh += max(0.0, -grid_w) * 10.0 / 3600.0
+            imported_wh += max(0.0, grid_w) * 10.0 / 3600.0
+        hass.states.async_set("sensor.grid_power", f"{grid_w:.1f}")
+        hass.states.async_set("sensor.stream_power", f"{-delivered_w:.1f}")
+
+    assert exported_wh < 12.0, f"exported {exported_wh:.1f} Wh after the load stopped"
+    assert imported_wh < 8.0, f"imported {imported_wh:.1f} Wh: the answer overshot"

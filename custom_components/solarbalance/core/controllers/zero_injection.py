@@ -80,6 +80,8 @@ class ZeroInjectionController:
     - `kp=0.6` and `ki=0.05` are tuned for a reference tick interval of 10 s with
       a typical home battery of 1-3 kW. The integral accumulates as ``I += e * dt_s``
       (units: W·s), so Ki has units of 1/s and is tick-rate independent.
+    - `export_kp`: optional gain used instead of `kp` (when larger) while the grid is
+      exporting. ``None`` keeps a single gain.
     - `integral_clamp_w_s`: anti-windup clamp on the integral accumulator. The
       default 30 000 W·s limits the integral-only contribution to
       ``30_000 x 0.05 = 1 500 W`` -- roughly the full discharge power of a 1.5 kW
@@ -93,6 +95,7 @@ class ZeroInjectionController:
         ki: float = 0.05,
         hysteresis_w: float = 50.0,
         integral_clamp_w_s: float = 30_000.0,
+        export_kp: float | None = None,
     ) -> None:
         if hysteresis_w < 0:
             raise ValueError("hysteresis_w must be non-negative")
@@ -102,6 +105,7 @@ class ZeroInjectionController:
         self._ki = ki
         self._hysteresis_w = hysteresis_w
         self._integral_clamp = integral_clamp_w_s
+        self._export_kp = export_kp
 
     def set_kp(self, kp: float) -> None:
         """Override the proportional gain (used by the supervisory auto-tuner)."""
@@ -139,7 +143,10 @@ class ZeroInjectionController:
         )
         # Convention: correction adds to battery *charge* power.
         # error > 0 (over-importing) → we want to discharge more → negative correction.
-        correction = -(self._kp * error + self._ki * new_integral)
+        # An export is paid at once (energy sold below its value) while an import is only
+        # a slower answer, so the export side may use a stiffer gain than the auto-tuned kp.
+        kp = self._kp if self._export_kp is None or error >= 0 else max(self._kp, self._export_kp)
+        correction = -(kp * error + self._ki * new_integral)
 
         return ZeroInjectionResult(
             correction_w=correction,

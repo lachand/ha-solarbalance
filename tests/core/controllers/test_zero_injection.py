@@ -10,6 +10,26 @@ from custom_components.solarbalance.core.controllers.zero_injection import (
 )
 
 
+class TestExportGain:
+    @pytest.mark.parametrize(
+        ("grid_w", "export_kp", "expected_w"),
+        [
+            (-500.0, None, 300.0),
+            (-500.0, 1.0, 500.0),
+            (-500.0, 0.3, 300.0),
+            (500.0, 1.0, -300.0),
+        ],
+    )
+    def test_export_gain_only_stiffens_an_export(
+        self, grid_w: float, export_kp: float | None, expected_w: float
+    ) -> None:
+        ctrl = ZeroInjectionController(kp=0.6, ki=0.0, export_kp=export_kp)
+        result = ctrl.step(
+            grid_power_w=grid_w, setpoint_w=0.0, dt_s=5.0, state=ZeroInjectionState()
+        )
+        assert result.correction_w == pytest.approx(expected_w)
+
+
 class TestZeroInjectionController:
     @pytest.mark.parametrize(
         ("kwarg", "value"),
