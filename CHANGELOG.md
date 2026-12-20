@@ -37,6 +37,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta100] — 2026-12-20
+
+### Fixed
+
+- **Une injection réseau est corrigée en entier, sans être adoucie.** Quand une charge s'arrête
+  (radiateur de 1 kW) pendant que les batteries déchargent, le gain `kp` réglé automatiquement
+  (0,29 sur site) et `max_ramp_w` limitaient la première coupure à ~320 W pour 840 W d'export,
+  puis la prédiction des commandes en vol maintenait la correction à zéro pendant trois ticks :
+  ~450 W exportés pendant 30 s. En forme vitesse, un export utilise désormais un gain de 1,0 sur
+  le réseau prédit et la consigne peut remonter (moins de décharge) au-delà de `max_ramp_w`. La
+  croissance de la décharge reste limitée, et le côté import garde son gain.
+
 ## [2.0.8-beta99] — 2026-12-20
 
 ### Fixed
