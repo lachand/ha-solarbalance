@@ -37,6 +37,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta97] — 2026-12-20
+
+### Fixed
+
+- **Charge du surplus : l'étape « remise à zéro de la décharge » ne bloque plus la charge.** Le
+  STREAM remet sa charge de base de lui-même ; l'étape 1 de la séquence mode-batterie revenait à
+  chaque tick et `charging_power_limit` n'était jamais écrit (le surplus partait au réseau). Après
+  3 tentatives la séquence continue, avec une nouvelle tentative après une pause.
+- **Compensation du temps mort** : la première commande est comptée comme « en vol » et la fenêtre
+  couvre aussi le retard de la médiane réseau (`actuator_lag_s / tick + 2` ticks). Rejeu du
+  20/12 15:09 (échelon 860 W, actionneur 3 ticks en retard) : export de 1440 W avant, 237 W après.
+- **Garde-fou de décharge non livrée** : lit la puissance de flotte brute, pas filtrée, et sa
+  patience suit la fenêtre ci-dessus.
+- **Appareils liés par `via_device_id`** au lieu du `via_device` déprécié (supprimé dans HA 2027.8).
+
+### Added
+
+- **Contrôlabilité par direction** (`BatteryRole.can_charge` / `can_discharge`) : l'équilibreur
+  n'alloue plus de charge à une batterie sans consigne de charge, ni de décharge à une batterie
+  sans consigne de décharge. Les batteries observées gardent les deux sens.
+- `scripts/grid_export_indicators.py` : indicateurs avant/après (épisodes d'export, énergie, durée
+  maximale, inversions de consigne par heure) à partir d'un historique HA exporté.
+
 ## [2.0.8-beta96] — 2026-12-20
 
 ### Added
