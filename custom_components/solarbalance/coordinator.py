@@ -180,7 +180,7 @@ from .core.controllers.anticipation import (
 from .core.controllers.balance_point import BalanceBand, BalancePointState, balance_band
 from .core.controllers.balancing import BalancingController, BalancingResult
 from .core.controllers.curtailment import CurtailmentController, distribute_pv_limit
-from .core.controllers.dead_time import PendingEffect
+from .core.controllers.dead_time import EffectGuard, PendingEffect
 from .core.controllers.deadline import DeadlineDecision, evaluate_deadline
 from .core.controllers.ev_fast_charge import FastChargeDecision, evaluate_fast_charge
 from .core.controllers.evening_reserve import EveningReserve, evening_reserve
@@ -827,6 +827,7 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             cfg.get(CONF_BALANCE_HYSTERESIS_ENABLED, DEFAULT_BALANCE_HYSTERESIS_ENABLED)
         )
         self._actuator_lag_s = float(cfg.get(CONF_ACTUATOR_LAG_S, DEFAULT_ACTUATOR_LAG_S))
+        self._effect_guard = EffectGuard()
         self._pending_effect = PendingEffect(
             max(1, min(8, math.ceil(self._actuator_lag_s / max(1, self._tick_s))))
         )
@@ -2537,6 +2538,29 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             )
         if discharge_inputs:
             total_power_w = max(total_power_w, -fleet_discharge_cap_w(discharge_inputs))
+        if self._velocity_form_zi:
+            controllable = [
+                b for b in snapshot.batteries if b.device_name in self._controllable_battery_names
+            ]
+            measurement_trusted = bool(controllable) and all(
+                b.available and not b.stale for b in controllable
+            )
+            was_engaged = self._effect_guard.engaged
+            discharge_ceiling_w = self._effect_guard.update(
+                wanted_discharge_w=max(0.0, -total_power_w),
+                observed_discharge_w=max(0.0, -current_fleet_w) if measurement_trusted else None,
+            )
+            if discharge_ceiling_w is not None:
+                total_power_w = max(total_power_w, -discharge_ceiling_w)
+            if discharge_ceiling_w is not None and not was_engaged:
+                _LOGGER.warning(
+                    "Commanded discharge is not delivered (measured %.0f W): capping the "
+                    "command at %.0f W until the batteries respond",
+                    max(0.0, -current_fleet_w),
+                    discharge_ceiling_w,
+                )
+            elif discharge_ceiling_w is None and was_engaged:
+                _LOGGER.info("Discharge command is delivered again — cap released")
         balancing_result = self._balancing.allocate(
             total_power_w=total_power_w,
             states=battery_states,
