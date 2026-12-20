@@ -37,8 +37,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta95] — 2026-12-20
+
+### Added
+
+- **Contrôle de configuration : capteur de puissance partagé avec des listes différentes.**
+  Un capteur de puissance référencé par plusieurs batteries sous des listes de candidats
+  différentes (`power_entity` + `extra_power_entities`) était compté plusieurs fois par la flotte ;
+  il est désormais signalé dans les problèmes de configuration. Pour une paire de STREAM dont le
+  capteur système passe d'une unité à l'autre en BLE, déclarer la **même** liste sur chaque unité.
+
 ### Fixed
 
+- **Plafond de décharge de la flotte : un groupe miroir ne compte plus qu'une fois.** Deux STREAM
+  de 2300 W pilotés par une valeur système partagée ressemblaient à 4600 W de capacité pour
+  l'équilibreur, alors que la consigne est écrêtée à 2300 W : l'excédent n'était jamais compté en
+  « non alloué » et la cible s'emballait (−4950 W commandés le 20/12 sans rien débiter). Le total est
+  borné à la capacité réellement livrable (`fleet_discharge_cap_w`, `max` de l'entité de consigne).
 - **Zéro injection : la boucle ne s'emballe plus quand l'actionneur est lent.** En forme
   « vitesse » (STREAM à bascule de mode), la correction était intégrée à chaque tick alors que
   le compteur ne réagit que 3 à 6 ticks plus tard (+350 W/tick jusqu'à 2300 W, puis export réel
