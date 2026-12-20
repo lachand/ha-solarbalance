@@ -97,3 +97,16 @@ def test_pv_limit_goes_to_twin_when_primary_unavailable() -> None:
     publisher = ActiveControlPublisher(hass, [device])
     asyncio.run(publisher.apply_pv_limits({"micro": 400.0}))
     assert _targets(hass) == ["number.lim_wifi"]
+
+
+def test_failover_forgets_the_latch_of_the_twin_it_stops_driving() -> None:
+    states = dict(_UP)
+    hass = _hass(states)
+    pub = ActiveControlPublisher(hass, [_battery()])
+    asyncio.run(pub.apply({"stream": 500.0}, {"stream": 50.0}))
+    assert "number.chg_ble" in pub._last_power
+
+    states["number.chg_ble"] = "unavailable"
+    asyncio.run(pub.apply({"stream": 600.0}, {"stream": 50.0}))
+    assert "number.chg_ble" not in pub._last_power
+    assert "number.chg_wifi" in pub._last_power

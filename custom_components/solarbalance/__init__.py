@@ -7,6 +7,7 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.loader import async_get_integration
 
 if TYPE_CHECKING:
@@ -415,6 +416,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = {COORDINATOR_KEY: coordinator}
+
+    # The sensor and switch platforms load concurrently and each declares its sub-devices
+    # with ``via_device=(DOMAIN, DOMAIN)``. Without the parent already in the registry,
+    # whichever platform wins the race registers a child first and HA logs a deprecated
+    # ``via_device`` reference to a device that does not exist yet.
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, DOMAIN)},
+        name="SolarBalance",
+        manufacturer="SolarBalance",
+        model="HEMS",
+        sw_version=coordinator.version,
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

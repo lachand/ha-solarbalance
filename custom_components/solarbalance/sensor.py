@@ -35,7 +35,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -1567,6 +1567,21 @@ class SolarBalanceAnomalyTimelineSensor(_SolarBalanceSensor):
 
     def __init__(self, coordinator: SolarBalanceCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry, "anomaly_timeline")
+        self._written_signature: tuple[tuple[float, int], ...] | None = None
+
+    def _signature(self) -> tuple[tuple[float, int], ...]:
+        return tuple((e["at"], e["count"]) for e in self.coordinator.anomaly_timeline)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # The timeline changes a few times a day but the coordinator ticks every few
+        # seconds: rebuilding up to 50 event dicts and writing the state each tick showed
+        # up as "Updating state ... took 1.x s" in the HA log.
+        signature = self._signature()
+        if signature == self._written_signature:
+            return
+        self._written_signature = signature
+        super()._handle_coordinator_update()
 
     @property
     def native_value(self) -> int:

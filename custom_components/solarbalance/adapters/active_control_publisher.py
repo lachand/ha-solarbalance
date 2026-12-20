@@ -17,6 +17,7 @@ battery at/below its SoC floor is never told to discharge; at/above its SoC
 ceiling it is never told to charge.
 """
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -42,6 +43,11 @@ _WRITE_VERIFY_TOLERANCE_W = 20.0
 # Below this a setpoint reads as "gone" rather than "eased down": a device-modulated
 # setpoint that collapsed here is a lost/cancelled write and is re-asserted.
 _WRITE_LOST_W = 10.0
+
+# A blocking service call waits for the device to acknowledge. Over a flaky BLE link that
+# can take arbitrarily long and the whole coordinator tick (grid regulation included) waits
+# with it; bound it and retry next tick instead.
+_BLOCKING_CALL_TIMEOUT_S = 8.0
 # Charge-gate hysteresis (for a charge-only station whose charge-power slider floors at
 # 100 W): open the gate (allow charging) above _ON, close it (stop via the SoC limit)
 # below _OFF, hold in between — so a charge target hovering near zero doesn't flap the
@@ -645,6 +651,10 @@ class ActiveControlPublisher:
             _LOGGER.info("Active control: %s now written to %s (was %s)", slot, chosen, previous)
             self._last_power.pop(chosen, None)
             self._last_mode.pop(chosen, None)
+            # The twin we stop driving keeps its old latch otherwise, and the periodic
+            # verify would re-assert it with force — both radios then drive one box.
+            self._last_power.pop(previous, None)
+            self._last_mode.pop(previous, None)
         self._active_entity[slot] = chosen
         return chosen
 
@@ -706,6 +716,16 @@ class ActiveControlPublisher:
             )
         return clamped
 
+    async def _call_service(
+        self, domain: str, service: str, data: dict[str, object], *, blocking: bool
+    ) -> None:
+        """Call a service; a blocking call is bounded so a slow device cannot stall the tick."""
+        if not blocking:
+            await self._hass.services.async_call(domain, service, data, blocking=False)
+            return
+        async with asyncio.timeout(_BLOCKING_CALL_TIMEOUT_S):
+            await self._hass.services.async_call(domain, service, data, blocking=True)
+
     async def _write_power(
         self, entity_id: str, value_w: float, *, blocking: bool = False, force: bool = False
     ) -> None:
@@ -720,12 +740,20 @@ class ActiveControlPublisher:
             return
         service_domain = "input_number" if entity_id.startswith("input_number.") else "number"
         try:
-            await self._hass.services.async_call(
+            await self._call_service(
                 service_domain,
                 "set_value",
                 {"entity_id": entity_id, "value": round(value_w, 1)},
                 blocking=blocking,
             )
+        except TimeoutError:
+            _LOGGER.warning(
+                "Active control: %s = %.0f W not acknowledged within %.0f s — retrying next tick",
+                entity_id,
+                value_w,
+                _BLOCKING_CALL_TIMEOUT_S,
+            )
+            return
         except Exception:
             _LOGGER.exception("Active control: failed to write %s = %.0f W", entity_id, value_w)
             return
@@ -742,12 +770,20 @@ class ActiveControlPublisher:
             return
         service_domain = "input_select" if entity_id.startswith("input_select.") else "select"
         try:
-            await self._hass.services.async_call(
+            await self._call_service(
                 service_domain,
                 "select_option",
                 {"entity_id": entity_id, "option": mode},
                 blocking=blocking,
             )
+        except TimeoutError:
+            _LOGGER.warning(
+                "Active control: %s mode %s not acknowledged within %.0f s — retrying next tick",
+                entity_id,
+                mode,
+                _BLOCKING_CALL_TIMEOUT_S,
+            )
+            return
         except Exception:
             _LOGGER.exception("Active control: failed to set %s mode = %s", entity_id, mode)
             return

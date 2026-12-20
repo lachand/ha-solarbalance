@@ -739,3 +739,23 @@ async def test_discharge_limit_reads_the_setpoint_entity_max(
     pub = ActiveControlPublisher(hass, [_stream_like()])
     assert pub.discharge_limit_w("stream") == expected
     assert pub.discharge_limit_w("unknown-device") is None
+
+
+async def test_a_blocking_write_that_never_returns_does_not_stall_the_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from custom_components.solarbalance.adapters import active_control_publisher as acp
+
+    monkeypatch.setattr(acp, "_BLOCKING_CALL_TIMEOUT_S", 0.05)
+    hass = _hass()
+
+    async def never_returns(*_args: object, **_kwargs: object) -> None:
+        await asyncio.sleep(10)
+
+    hass.services.async_call = never_returns
+    hass.states.get = _state_map({"select.strategy": "idle", "number.base_load": "0"})
+    pub = ActiveControlPublisher(hass, [_stream_like()])
+    # The strategy is not the discharge one yet, so step 2 issues a blocking mode switch.
+    await asyncio.wait_for(pub.apply({"stream": -275.0}, {"stream": 50.0}), timeout=2.0)
