@@ -221,6 +221,29 @@ class BatteryRole:
             )
 
     @property
+    def can_charge(self) -> bool:
+        """Whether SolarBalance can actually make this battery charge.
+
+        An observed battery (no active control) keeps the legacy answer — allocations are
+        advisory. Once SolarBalance drives it, charging needs a charge setpoint (power
+        entity, or the SoC-limit gate of a self-managed pack): a battery wired for
+        discharge only must never be counted on to absorb a surplus.
+        """
+        if not self.active_control_enabled:
+            return True
+        return (
+            self.charge_power_setpoint_entity is not None
+            or self.charge_limit_soc_setpoint_entity is not None
+        )
+
+    @property
+    def can_discharge(self) -> bool:
+        """Whether SolarBalance can actually make this battery discharge (see ``can_charge``)."""
+        if not self.active_control_enabled:
+            return self.max_discharge_power_w > 0
+        return self.discharge_power_setpoint_entity is not None and self.max_discharge_power_w > 0
+
+    @property
     def effective_usable_capacity_kwh(self) -> float:
         """Resolve usable capacity, falling back to chemistry default ratio."""
         if self.usable_capacity_kwh is not None:

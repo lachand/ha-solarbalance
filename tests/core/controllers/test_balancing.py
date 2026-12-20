@@ -449,3 +449,63 @@ def test_charge_cap_collapsing_to_zero_is_held_then_honoured() -> None:
         )
     assert last is not None
     assert last.per_battery_w["b"] == pytest.approx(0.0, abs=2.0)  # sustained → honoured
+
+
+def _wired(
+    name: str,
+    *,
+    charge_entity: str | None,
+    discharge_entity: str | None,
+    active: bool = True,
+) -> Device:
+    return Device(
+        name=name,
+        battery=BatteryRole(
+            capacity_kwh=5.0,
+            max_charge_power_w=2000,
+            max_discharge_power_w=2000,
+            soc_entity="sensor.s",
+            power_entity="sensor.p",
+            soc_min_pct=10,
+            controllable=True,
+            active_control_enabled=active,
+            charge_power_setpoint_entity=charge_entity,
+            discharge_power_setpoint_entity=discharge_entity,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("total_w", "charge_entity", "discharge_entity", "allocated"),
+    [
+        # Wired both ways: the demand is placed.
+        (-500.0, "number.c", "number.d", {"b": -500.0}),
+        (500.0, "number.c", "number.d", {"b": 500.0}),
+        # Discharge-only wiring cannot absorb a surplus.
+        (500.0, None, "number.d", {}),
+        (-500.0, None, "number.d", {"b": -500.0}),
+        # Charge-only wiring cannot be counted on to discharge.
+        (-500.0, "number.c", None, {}),
+        (500.0, "number.c", None, {"b": 500.0}),
+    ],
+)
+def test_power_is_never_allocated_in_a_direction_the_battery_cannot_be_driven(
+    total_w: float,
+    charge_entity: str | None,
+    discharge_entity: str | None,
+    allocated: dict[str, float],
+) -> None:
+    ctrl = BalancingController(
+        [_wired("b", charge_entity=charge_entity, discharge_entity=discharge_entity)], alpha=1.0
+    )
+    res = ctrl.allocate(total_power_w=total_w, states={"b": _state("b", 50.0)})
+    assert {k: round(v) for k, v in res.per_battery_w.items() if v} == allocated
+    assert res.unallocated_w == pytest.approx(total_w - sum(res.per_battery_w.values()), abs=1.0)
+
+
+def test_an_observed_battery_keeps_both_directions() -> None:
+    ctrl = BalancingController(
+        [_wired("b", charge_entity=None, discharge_entity=None, active=False)], alpha=1.0
+    )
+    res = ctrl.allocate(total_power_w=500.0, states={"b": _state("b", 50.0)})
+    assert round(res.per_battery_w["b"]) == 500

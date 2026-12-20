@@ -202,6 +202,12 @@ class BalancingController:
             state = states.get(name)
             if state is None or not state.available:
                 continue
+            # Never count on power the equipment cannot be told to provide: a battery wired
+            # for one direction only (or observation only) stays out of the other.
+            if total_power_w > 0 and not role.can_charge:
+                continue
+            if total_power_w < 0 and not role.can_discharge:
+                continue
             if total_power_w > 0 and state.soc_pct >= role.soc_max_pct:
                 continue
             # Discharge: excluded only when the SoC taper has ramped its cap to ~0
