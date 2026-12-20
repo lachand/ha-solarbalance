@@ -175,3 +175,15 @@ async def test_impossible_grid_reading_never_reaches_the_regulator(
     # And the raw snapshot is untouched, so the displayed grid sensor still tells the
     # truth about what the meter actually said.
     assert bad.grid_power_w == -2032.0
+
+
+@pytest.mark.asyncio
+async def test_main_device_is_registered_before_the_platforms_load(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """The parent device exists so sub-devices can link to it by id (no via_device)."""
+    from homeassistant.helpers import device_registry as dr
+
+    parent = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, DOMAIN)})
+    assert parent is not None
+    assert parent.name == "SolarBalance"

@@ -26,7 +26,6 @@ def _load_device_info(entry: ConfigEntry, load_name: str) -> DeviceInfo:
         identifiers={(DOMAIN, f"{entry.entry_id}_load_{load_name}")},
         name=load_name,
         manufacturer="SolarBalance",
-        via_device=(DOMAIN, DOMAIN),
     )
 
 

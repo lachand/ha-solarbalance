@@ -417,11 +417,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = {COORDINATOR_KEY: coordinator}
 
-    # The sensor and switch platforms load concurrently and each declares its sub-devices
-    # with ``via_device=(DOMAIN, DOMAIN)``. Without the parent already in the registry,
-    # whichever platform wins the race registers a child first and HA logs a deprecated
-    # ``via_device`` reference to a device that does not exist yet.
-    dr.async_get(hass).async_get_or_create(
+    _register_devices(hass, entry, coordinator)
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    return True
+
+
+def _register_devices(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: SolarBalanceCoordinator
+) -> None:
+    """Create the main device and link every sub-device to it before the platforms load.
+
+    The platforms load concurrently, and ``DeviceInfo(via_device=(DOMAIN, DOMAIN))`` is
+    deprecated (removed in HA 2027.8): the link is made here through the device id instead,
+    on a parent that is guaranteed to exist already.
+    """
+    registry = dr.async_get(hass)
+    parent = registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, DOMAIN)},
         name="SolarBalance",
@@ -429,10 +442,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         model="HEMS",
         sw_version=coordinator.version,
     )
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    return True
+    children = [
+        (f"{entry.entry_id}_{'battery' if d.battery is not None else 'mppt'}_{d.name}", d.name)
+        for d in coordinator._devices
+    ] + [(f"{entry.entry_id}_load_{ld.name}", ld.name) for ld in coordinator._loads]
+    for identifier, name in children:
+        child = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, identifier)},
+            name=name,
+            manufacturer="SolarBalance",
+        )
+        if child.via_device_id != parent.id:
+            registry.async_update_device(child.id, via_device_id=parent.id)
 
 
 def _build_from_subentries(
