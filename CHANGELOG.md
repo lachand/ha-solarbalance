@@ -37,6 +37,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta101] — 2026-12-20
+
+### Fixed
+
+- **« Maison » ≠ réseau + panneaux + batteries.** Avec deux STREAM en BLE, un seul porte la
+  puissance système à la fois et l'autre lit 0 W. Le premier candidat « frais » donnait donc une
+  flotte à l'arrêt alors que la paire déchargeait ~1,5 kW : la carte affichait Maison = réseau avec
+  les batteries à 0 W (écart de 209 W relevé), et la régulation partait d'une flotte supposée
+  nulle. Un candidat non nul qui a changé dans les 10 dernières minutes l'emporte désormais sur un
+  zéro frais.
+
 ## [2.0.8-beta100] — 2026-12-20
 
 ### Fixed
