@@ -32,6 +32,8 @@ from ..core.weather import PHENOMENA, normalize_phenomenon, weather_warning_acti
 
 _LOGGER = logging.getLogger(__name__)
 _INVALID_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN, None, ""}
+# A non-zero system power that has not changed for this long is a frozen reading, not a live one.
+_LIVE_POWER_MAX_AGE_S = 600.0
 
 
 class EntityReader:
@@ -333,6 +335,25 @@ class EntityReader:
                 return value
         return first
 
+    def _read_system_power(self, entity_ids: Sequence[str]) -> float | None:
+        """System power from the candidates, skipping a silent twin that reads exactly 0.
+
+        Over BLE only one STREAM at a time carries the system power; the other keeps
+        reporting 0 W while the pair charges or discharges. Taking the first fresh
+        candidate then reads an idle fleet (the card showed Home = grid with the batteries
+        at 0 W while they were discharging). A non-zero candidate that changed recently
+        is a live reading, so it wins over a fresh zero.
+        """
+        value = self._read_first_available(entity_ids)
+        if value is None or value != 0.0 or len(entity_ids) == 1:
+            return value
+        for eid in entity_ids:
+            other = self._read_float(eid, default=None)
+            age = self._entity_age_s(eid)
+            if other and age is not None and age <= _LIVE_POWER_MAX_AGE_S:
+                return other
+        return value
+
     def _is_fresh(self, entity_id: str) -> bool:
         """True when the integration wrote the entity within the stale window."""
         if self._stale_s <= 0:
@@ -349,7 +370,7 @@ class EntityReader:
         if battery.power_entity is not None:
             # Use the first *available* candidate — the STREAM system-power sensor can hop
             # between the two batteries' entities, so follow whichever is currently live.
-            raw = self._read_first_available(battery.power_entities)
+            raw = self._read_system_power(battery.power_entities)
             if raw is None:
                 return None
             if battery.power_sign_convention is PowerSignConvention.DISCHARGE_POSITIVE:

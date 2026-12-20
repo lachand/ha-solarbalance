@@ -4,6 +4,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.solarbalance.adapters.entity_reader import EntityReader
@@ -106,6 +107,29 @@ def test_battery_power_follows_live_candidate_and_dedups() -> None:
     batts = reader._read_batteries()
     assert batts[0].power_w == 400.0
     assert batts[1].power_w == 400.0
+
+
+@pytest.mark.parametrize(
+    ("sys_a", "sys_b", "expected_w"),
+    [
+        (_state(0, 5), _state(-900, 5), -450.0),
+        (_state(0, 5), _state(-900, 3600), 0.0),
+        (_state(-600, 5), _state(0, 5), -300.0),
+        (_state(0, 5), _state(0, 5), 0.0),
+    ],
+)
+def test_a_silent_twin_at_zero_does_not_hide_the_live_system_power(
+    sys_a: SimpleNamespace, sys_b: SimpleNamespace, expected_w: float
+) -> None:
+    devs = _stream_pair()
+    states = {
+        "sensor.soc1": _state(50, 5),
+        "sensor.soc2": _state(50, 5),
+        "sensor.sys_a": sys_a,
+        "sensor.sys_b": sys_b,
+    }
+    reader = EntityReader(MagicMock(), devs, [], state_getter=lambda eid: states.get(eid))
+    assert reader._read_batteries()[0].power_w == expected_w
 
 
 def test_battery_staleness_still_reads_last_updated() -> None:
