@@ -307,6 +307,17 @@ _EQ_PV_RELAX_DWELL_TICKS = 6
 # Verify (read-back) the power setpoint writes this often (ticks), not every tick:
 # the box is slow over BLE, so a just-sent value needs time to read back.
 _ADOPT_TOLERANCE_W = 50.0
+
+
+def _pending_window_ticks(actuator_lag_s: float, tick_s: float) -> int:
+    """Ticks a command change stays "in flight": actuator lag plus the grid filter's delay.
+
+    The 3-sample median in front of the regulator adds up to two ticks before a change
+    of the meter reaches the loop, so the window must outlast the actuator by that much.
+    """
+    return max(1, min(12, math.ceil(actuator_lag_s / max(1.0, tick_s)) + 2))
+
+
 _VERIFY_WRITE_EVERY_TICKS = 5
 # Night cloud-relief (anti-round-trip): a controllable fleet must be at least this much
 # higher in SoC than a cloud battery before SB discharges it to cover the home (spares
@@ -827,9 +838,11 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             cfg.get(CONF_BALANCE_HYSTERESIS_ENABLED, DEFAULT_BALANCE_HYSTERESIS_ENABLED)
         )
         self._actuator_lag_s = float(cfg.get(CONF_ACTUATOR_LAG_S, DEFAULT_ACTUATOR_LAG_S))
-        self._effect_guard = EffectGuard()
         self._pending_effect = PendingEffect(
-            max(1, min(8, math.ceil(self._actuator_lag_s / max(1, self._tick_s))))
+            _pending_window_ticks(self._actuator_lag_s, self._tick_s)
+        )
+        self._effect_guard = EffectGuard(
+            patience_ticks=_pending_window_ticks(self._actuator_lag_s, self._tick_s) + 3
         )
         self._balance_state = BalancePointState()
         self._balance_band: BalanceBand | None = None
@@ -2124,9 +2137,8 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         # consumed locally, so the *grid-facing* output = output - local_ac_load and
         # current_fleet (= -grid-facing) = (battery - mppt) + local_ac_load. This
         # stops the socket's on/off cycling from disturbing the ZI loop.
-        current_fleet_w = self._fleet_filter.update(
-            controllable_battery_w - controllable_mppt_w + snapshot.local_ac_load_w
-        )
+        fleet_raw_w = controllable_battery_w - controllable_mppt_w + snapshot.local_ac_load_w
+        current_fleet_w = self._fleet_filter.update(fleet_raw_w)
         if self._fleet_damper is not None:
             # Smooth the fleet base when volatile (noisy MPPT / battery hunting) so
             # the ZI target doesn't jitter through current_fleet.
@@ -2548,7 +2560,7 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             was_engaged = self._effect_guard.engaged
             discharge_ceiling_w = self._effect_guard.update(
                 wanted_discharge_w=max(0.0, -total_power_w),
-                observed_discharge_w=max(0.0, -current_fleet_w) if measurement_trusted else None,
+                observed_discharge_w=max(0.0, -fleet_raw_w) if measurement_trusted else None,
             )
             if discharge_ceiling_w is not None:
                 total_power_w = max(total_power_w, -discharge_ceiling_w)
@@ -2556,7 +2568,7 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
                 _LOGGER.warning(
                     "Commanded discharge is not delivered (measured %.0f W): capping the "
                     "command at %.0f W until the batteries respond",
-                    max(0.0, -current_fleet_w),
+                    max(0.0, -fleet_raw_w),
                     discharge_ceiling_w,
                 )
             elif discharge_ceiling_w is None and was_engaged:
@@ -2575,10 +2587,12 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         # far from full. Store only what was actually allocatable as the loop base, so
         # the integrator can wind up at most to the physical rate.
         new_total_power_w = total_power_w - balancing_result.unallocated_w
+        # First tick: no previous command, so the change is measured from what the fleet
+        # is doing right now — otherwise the very first (largest) order is never counted
+        # as in flight and gets integrated a second time.
         self._pending_effect.record(
-            0.0
-            if self._last_total_power_w is None
-            else new_total_power_w - self._last_total_power_w
+            new_total_power_w
+            - (current_fleet_w if self._last_total_power_w is None else self._last_total_power_w)
         )
         self._last_total_power_w = new_total_power_w
 
