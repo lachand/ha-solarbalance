@@ -37,6 +37,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta98] — 2026-12-20
+
+### Fixed
+
+- **Réactivité à la coupure d'une charge (radiateur ≈ 1 kW).** Le compteur lisait −785 W et la
+  décharge n'était coupée que 16 s plus tard, par pas de 100 W : la médiane sur 3 échantillons
+  puis l'amortisseur de volatilité (qui prend un vrai échelon pour du bruit de moteur) lissaient
+  l'export. Un export au-delà de la zone morte est désormais pris tel que lu, après le contrôle de
+  plausibilité ; les imports restent lissés. Rejeu : la consigne est plus que divisée par deux dès
+  le tick qui voit la coupure.
+
 ## [2.0.8-beta97] — 2026-12-20
 
 ### Fixed
