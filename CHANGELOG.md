@@ -37,6 +37,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta96] — 2026-12-20
+
+### Added
+
+- **Garde-fou « commande de décharge non livrée ».** Si la décharge demandée dépasse durablement
+  (6 ticks, 300 W) la décharge mesurée sur la flotte, la commande est plafonnée à *mesure + 300 W*
+  et le plafond suit le matériel quand il répond (`EffectGuard`). Évite qu'une consigne de 2300 W
+  ignorée pendant dix minutes soit libérée d'un coup (export de 2,3 kW le 20/12 à 14:58).
+  Inactif sans mesure fiable ; forme « vitesse » (STREAM à bascule de mode) seulement.
+
+### Fixed
+
+- **Batteries signalées « données périmées » à tort.** Le SoC BLE évolue par pas de 1 % : sa
+  valeur ne change pas pendant des minutes alors que le lien est vivant (148 avertissements en
+  3 jours). Le watchdog (entités surveillées) et le lecteur (batteries pilotables) jugent
+  désormais sur `last_reported`. Le compteur réseau garde la règle stricte et une batterie cloud
+  qui rejoue son dernier SoC est toujours vue comme figée.
+- **Appareils parent `via_device`** enregistré avant le chargement des plateformes (fin de
+  l'avertissement HA déprécié).
+- **Écritures bloquantes bornées à 8 s** : un appareil BLE lent ne bloque plus le tick de
+  régulation.
+- **Bascule BLE/Wi-Fi** : le verrou de l'entité abandonnée est oublié (la vérification ne la
+  réécrit plus de force).
+- **Capteur d'anomalies** : l'état n'est réécrit que si la chronologie a changé (avertissement
+  « Updating state … took 1.x s »).
+
 ## [2.0.8-beta95] — 2026-12-20
 
 ### Added
