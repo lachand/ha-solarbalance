@@ -37,6 +37,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+### Fixed
+
+- **Zéro injection : la boucle ne s'emballe plus quand l'actionneur est lent.** En forme
+  « vitesse » (STREAM à bascule de mode), la correction était intégrée à chaque tick alors que
+  le compteur ne réagit que 3 à 6 ticks plus tard (+350 W/tick jusqu'à 2300 W, puis export réel
+  de −870 à −1400 W). La boucle régule désormais sur le réseau *prédit* (mesure + variations de
+  consigne encore en vol, `core/controllers/dead_time.py`), fenêtre dérivée de `actuator_lag_s`.
+- **Plausibilité du réseau : plus de valeur périmée tenue indéfiniment.** Une lecture jugée
+  impossible n'est tenue que `DEFAULT_MAX_HOLD_TICKS` (3) ticks consécutifs, puis le compteur est
+  cru ; la décharge commandée par SolarBalance est ajoutée au plafond d'export, car la puissance
+  batterie mesurée peut être figée (332 rejets sur 3 jours, −531 W tenus pendant que le compteur
+  lisait −1400 W). Le surplus transmis aux charges pilotées utilise le réseau filtré.
+- **Consigne de décharge abaissée par l'appareil ou l'appli : adoptée, plus ignorée.** La
+  relecture mémorise la valeur réellement appliquée et la boucle repart de celle-ci au lieu de
+  croire qu'elle dispose encore de la valeur commandée (jusqu'à 2300 W supposés pendant des
+  minutes).
+
 ## [2.0.8-beta94] — 2026-12-04
 
 ### Added

@@ -179,6 +179,7 @@ from .core.controllers.anticipation import (
 from .core.controllers.balance_point import BalanceBand, BalancePointState, balance_band
 from .core.controllers.balancing import BalancingController, BalancingResult
 from .core.controllers.curtailment import CurtailmentController, distribute_pv_limit
+from .core.controllers.dead_time import PendingEffect
 from .core.controllers.deadline import DeadlineDecision, evaluate_deadline
 from .core.controllers.ev_fast_charge import FastChargeDecision, evaluate_fast_charge
 from .core.controllers.evening_reserve import EveningReserve, evening_reserve
@@ -302,6 +303,7 @@ _EQ_PV_RELAX_RECOVER = 0.06
 _EQ_PV_RELAX_DWELL_TICKS = 6
 # Verify (read-back) the power setpoint writes this often (ticks), not every tick:
 # the box is slow over BLE, so a just-sent value needs time to read back.
+_ADOPT_TOLERANCE_W = 50.0
 _VERIFY_WRITE_EVERY_TICKS = 5
 # Night cloud-relief (anti-round-trip): a controllable fleet must be at least this much
 # higher in SoC than a cloud battery before SB discharges it to cover the home (spares
@@ -822,6 +824,9 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             cfg.get(CONF_BALANCE_HYSTERESIS_ENABLED, DEFAULT_BALANCE_HYSTERESIS_ENABLED)
         )
         self._actuator_lag_s = float(cfg.get(CONF_ACTUATOR_LAG_S, DEFAULT_ACTUATOR_LAG_S))
+        self._pending_effect = PendingEffect(
+            max(1, min(8, math.ceil(self._actuator_lag_s / max(1, self._tick_s))))
+        )
         self._balance_state = BalancePointState()
         self._balance_band: BalanceBand | None = None
 
@@ -926,6 +931,7 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         # later one turns out to be impossible (see core/plausibility.py).
         self._last_plausible_grid_w: float | None = None
         self._grid_rejects: int = 0
+        self._grid_consecutive_rejects: int = 0
         # Solar-only fallback: keep storing PV when the grid meter is unavailable
         # rather than idling. Opt-in — it commands on an estimate, not a measurement.
         self._solar_fallback_enabled = bool(cfg.get(CONF_SOLAR_FALLBACK_ENABLED, False))
@@ -1935,8 +1941,17 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             pv_w=snapshot.pv_total_w,
             battery_w=snapshot.battery_power_total_w,
             last_valid_w=self._last_plausible_grid_w,
+            commanded_discharge_w=max(0.0, -(self._last_total_power_w or 0.0)),
+            consecutive_rejects=self._grid_consecutive_rejects,
         )
         self._grid_read_window.append(1 if plausible.rejected else 0)
+        # A believed-after-hold reading keeps the counter up: a persistent "impossible"
+        # export is real, so it must not flip back to holding on the next tick.
+        self._grid_consecutive_rejects = (
+            self._grid_consecutive_rejects + 1
+            if plausible.rejected or plausible.reason == "hold_expired"
+            else 0
+        )
         if plausible.rejected:
             self._grid_rejects += 1
             _LOGGER.warning(
@@ -2319,8 +2334,13 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
                         band.exit_export_w,
                     )
                 else:
+                    # Velocity form only: regulate on the *predicted* grid so the commands
+                    # already in flight are not integrated a second time (dead time).
+                    zi_grid_w = grid_filtered_w + (
+                        self._pending_effect.pending_w if self._velocity_form_zi else 0.0
+                    )
                     zi_result = self._zi_controller.step(
-                        grid_power_w=grid_filtered_w,
+                        grid_power_w=zi_grid_w,
                         setpoint_w=effective_setpoint_w,
                         dt_s=float(self._tick_s),
                         state=self._zi_state,
@@ -2498,7 +2518,13 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         # command, reports the fleet "saturated" (unallocated > 0) and curtails PV even
         # far from full. Store only what was actually allocatable as the loop base, so
         # the integrator can wind up at most to the physical rate.
-        self._last_total_power_w = total_power_w - balancing_result.unallocated_w
+        new_total_power_w = total_power_w - balancing_result.unallocated_w
+        self._pending_effect.record(
+            0.0
+            if self._last_total_power_w is None
+            else new_total_power_w - self._last_total_power_w
+        )
+        self._last_total_power_w = new_total_power_w
 
         # Anticipatory curtailment: from the forecast and the sink budget (batteries —
         # cloud ones included — plus the commandable loads), decide whether the surplus
@@ -2588,7 +2614,7 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         load_states = {ls.name: ls for ls in snapshot.loads}
         surplus_w = max(
             0.0,
-            -snapshot.grid_power_w - sum(balancing_result.per_battery_w.values()) + current_fleet_w,
+            -grid_filtered_w - sum(balancing_result.per_battery_w.values()) + current_fleet_w,
         )
         dispatch_result = self._load_dispatch.dispatch(
             available_surplus_w=surplus_w,
@@ -4266,6 +4292,29 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
         if self._verify_tick >= _VERIFY_WRITE_EVERY_TICKS:
             self._verify_tick = 0
             await self._active_control.verify_writes()
+            self._adopt_device_discharge_limit()
+
+    def _adopt_device_discharge_limit(self) -> None:
+        """Re-anchor the loop when a device eased its discharge setpoint by itself.
+
+        The velocity-form loop integrates on the last commanded total. If the box (or the
+        vendor app) lowered the setpoint, that total is fiction: the fleet cannot deliver
+        it, the grid error stays and the integrator keeps asking for more. Restarting
+        from what the box really applies lets the loop converge from the truth.
+        """
+        adopted = self._active_control.adopted_setpoints()
+        if not adopted or self._last_total_power_w is None:
+            return
+        applied_discharge_w = max(adopted.values())
+        if self._last_total_power_w < -applied_discharge_w - _ADOPT_TOLERANCE_W:
+            _LOGGER.info(
+                "Discharge setpoint lowered by the device to %.0f W — loop base %.0f W -> %.0f W",
+                applied_discharge_w,
+                self._last_total_power_w,
+                -applied_discharge_w,
+            )
+            self._last_total_power_w = -applied_discharge_w
+            self._pending_effect.reset()
 
     def _reserve_setpoints(self) -> dict[str, float]:
         """Per-battery backup-reserve setpoint (%): storm target in storm, else backup reserve."""

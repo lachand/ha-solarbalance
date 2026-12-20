@@ -211,6 +211,7 @@ class ActiveControlPublisher:
         # entity_id -> commanded W that the last verify pass found not applied (write
         # that didn't stick, e.g. a STREAM base_load the box reverts). For the health card.
         self._verify_failures: dict[str, float] = {}
+        self._adopted_setpoints: dict[str, float] = {}
 
     @property
     def enabled(self) -> bool:
@@ -318,6 +319,7 @@ class ActiveControlPublisher:
         setpoint that never sticks is visible, not silent.
         """
         failures: dict[str, float] = {}
+        self._adopted_setpoints = {}
         for entity_id, commanded in list(self._last_power.items()):
             state = self._hass.states.get(entity_id)
             if state is None or state.state in ("unknown", "unavailable"):
@@ -340,6 +342,12 @@ class ActiveControlPublisher:
                 and actual < commanded
                 and actual > _WRITE_LOST_W
             ):
+                # Adopt the lower value: the latch must follow what the box really
+                # applies, and the loop must stop believing it still has ``commanded``
+                # (observed 2026-12-20: a base load eased from 2300 W by the box/app left
+                # the regulator assuming 2300 W of discharge for minutes).
+                self._last_power[entity_id] = actual
+                self._adopted_setpoints[entity_id] = actual
                 continue
             _LOGGER.warning(
                 "Active control: %s reads %.0f W but we commanded %.0f W — "
@@ -351,6 +359,10 @@ class ActiveControlPublisher:
             failures[entity_id] = commanded
             await self._write_power(entity_id, commanded, force=True)
         self._verify_failures = failures
+
+    def adopted_setpoints(self) -> dict[str, float]:
+        """Setpoints the device lowered by itself at the last verify (entity_id -> applied W)."""
+        return dict(self._adopted_setpoints)
 
     def verify_failures(self) -> dict[str, float]:
         """Entities whose last verify found the write not applied (entity_id -> commanded W).

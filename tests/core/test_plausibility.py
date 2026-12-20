@@ -1,6 +1,9 @@
 """Tests for the physical-plausibility guard on grid readings."""
 
+import pytest
+
 from custom_components.solarbalance.core.plausibility import (
+    DEFAULT_MAX_HOLD_TICKS,
     DEFAULT_TOLERANCE_W,
     check_grid_reading,
 )
@@ -69,3 +72,47 @@ def test_night_export_with_no_production_is_impossible() -> None:
     assert res.rejected is True
     assert res.max_export_w == 0.0
     assert res.grid_w == 120.0
+
+
+@pytest.mark.parametrize(
+    ("consecutive", "rejected", "reason", "grid_w"),
+    [
+        (0, True, "impossible_export", -50.0),
+        (DEFAULT_MAX_HOLD_TICKS - 1, True, "impossible_export", -50.0),
+        (DEFAULT_MAX_HOLD_TICKS, False, "hold_expired", -1400.0),
+    ],
+)
+def test_a_persistent_impossible_export_is_believed_after_the_hold_limit(
+    consecutive: int, rejected: bool, reason: str, grid_w: float
+) -> None:
+    # 2026-12-20: the battery-power sensor was frozen at 0 W, so a real -1400 W export
+    # looked impossible and a stale value was held for minutes. The meter wins eventually.
+    res = check_grid_reading(
+        -1400.0,
+        pv_w=180.0,
+        battery_w=0.0,
+        last_valid_w=-50.0,
+        consecutive_rejects=consecutive,
+    )
+    assert res.rejected is rejected
+    assert res.reason == reason
+    assert res.grid_w == grid_w
+
+
+@pytest.mark.parametrize(
+    ("commanded_discharge_w", "rejected"),
+    [(0.0, True), (1500.0, False)],
+)
+def test_commanded_discharge_raises_the_ceiling_when_measurement_is_frozen(
+    commanded_discharge_w: float, rejected: bool
+) -> None:
+    # Measured battery power frozen at 0 W while we are commanding 1500 W of discharge:
+    # a -1400 W export is then explainable and must not be held.
+    res = check_grid_reading(
+        -1400.0,
+        pv_w=180.0,
+        battery_w=0.0,
+        last_valid_w=-50.0,
+        commanded_discharge_w=commanded_discharge_w,
+    )
+    assert res.rejected is rejected

@@ -704,3 +704,20 @@ async def test_verify_pv_limit_still_rewrites_on_downward_drift() -> None:
     assert _calls(hass) == [
         ("number", "set_value", {"entity_id": "number.pv_limit", "value": 800.0})
     ]
+
+
+async def test_verify_reports_the_setpoint_the_device_eased_down_so_the_loop_can_adopt_it() -> None:
+    # 2026-12-20: the box eased its base load from 2300 W; the regulator kept believing
+    # 2300 W of discharge. The publisher must surface the applied value.
+    hass, pub = await _armed_stream()
+    hass.states.get = _state_map({"select.strategy": "discharge", "number.base_load": "82"})
+    await pub.verify_writes()
+    assert pub.adopted_setpoints() == {"number.base_load": 82.0}
+
+
+async def test_adopted_setpoint_is_cleared_when_the_next_verify_finds_nothing_eased() -> None:
+    hass, pub = await _armed_stream()
+    hass.states.get = _state_map({"select.strategy": "discharge", "number.base_load": "82"})
+    await pub.verify_writes()
+    await pub.verify_writes()
+    assert pub.adopted_setpoints() == {}

@@ -34,6 +34,14 @@ from dataclasses import dataclass
 # loop on a stale value, which is worse than letting a borderline reading through.
 DEFAULT_TOLERANCE_W = 400.0
 
+# A glitch lasts a sample or two (the 2026-07-23 one lasted two); a *real* export that
+# the energy balance cannot explain — typically a frozen battery-power sensor — lasts
+# until someone looks. Observed 2026-12-17..20: 332 rejections, the loop held a stale
+# -531 W for minutes while the meter really read -1400 W. After this many consecutive
+# rejections the meter is believed over the model: the Shelly is the ground truth, the
+# balance is only a heuristic built from sensors that can freeze.
+DEFAULT_MAX_HOLD_TICKS = 3
+
 
 @dataclass(slots=True, frozen=True)
 class PlausibilityResult:
@@ -47,7 +55,8 @@ class PlausibilityResult:
     """Largest export the balance allows right now (positive number, diagnostic)."""
 
     reason: str
-    """``ok`` | ``impossible_export`` | ``no_reference`` — why it was or wasn't held."""
+    """``ok`` | ``impossible_export`` | ``no_reference`` | ``hold_expired`` — why it was
+    or wasn't held."""
 
 
 def check_grid_reading(
@@ -57,6 +66,9 @@ def check_grid_reading(
     battery_w: float,
     last_valid_w: float | None,
     tolerance_w: float = DEFAULT_TOLERANCE_W,
+    commanded_discharge_w: float = 0.0,
+    consecutive_rejects: int = 0,
+    max_hold_ticks: int = DEFAULT_MAX_HOLD_TICKS,
 ) -> PlausibilityResult:
     """Validate a grid reading against what the installation can physically do.
 
@@ -68,6 +80,12 @@ def check_grid_reading(
             With ``None`` (first tick) nothing can be held, so the reading is used
             as-is: an unverifiable start is better than refusing to start.
         tolerance_w: Headroom on the bound before calling a reading impossible.
+        commanded_discharge_w: Discharge the loop itself is commanding (W, ≥ 0). Added to
+            the ceiling because the measured battery power can be frozen or late while
+            the box is genuinely pushing what it was told to.
+        consecutive_rejects: How many readings in a row were already rejected.
+        max_hold_ticks: Once this many were held, the next implausible reading is
+            believed (``hold_expired``) instead of holding a stale value forever.
 
     Returns:
         A :class:`PlausibilityResult` whose ``grid_w`` is safe to regulate on.
@@ -78,6 +96,9 @@ def check_grid_reading(
     discharge_w = max(0.0, -battery_w)
     charge_w = max(0.0, battery_w)
     max_export_w = max(0.0, pv_w + discharge_w - charge_w)
+    if commanded_discharge_w > 0.0:
+        # Commanded discharge overrides a contradicting (possibly frozen) charge reading.
+        max_export_w = max(max_export_w, pv_w + commanded_discharge_w)
 
     if grid_w >= 0:
         # Import: the grid is an effectively unbounded source, so there is no
@@ -96,6 +117,11 @@ def check_grid_reading(
         # Nothing trustworthy to fall back on yet; flag it but do not block startup.
         return PlausibilityResult(
             grid_w=grid_w, rejected=False, max_export_w=max_export_w, reason="no_reference"
+        )
+
+    if consecutive_rejects >= max_hold_ticks:
+        return PlausibilityResult(
+            grid_w=grid_w, rejected=False, max_export_w=max_export_w, reason="hold_expired"
         )
 
     return PlausibilityResult(
