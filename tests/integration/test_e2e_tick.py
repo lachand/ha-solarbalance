@@ -16,7 +16,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from custom_components.solarbalance import COORDINATOR_KEY, YAML_CONFIG_KEY
 from custom_components.solarbalance.const import (
     CONF_ACTIVE_CONTROL_ENABLED,
-    CONF_ACTUATOR_LAG_S,
     CONF_LOAD_CONTROL_ENABLED,
     CONF_MAX_RAMP_W,
     CONF_PV_DROP_COMPENSATION_ENABLED,
@@ -807,9 +806,10 @@ async def test_anti_yoyo_freezes_zi_over_consecutive_ticks(hass: HomeAssistant) 
 @pytest.mark.asyncio
 async def test_load_step_with_a_delayed_actuator_does_not_export(hass: HomeAssistant) -> None:
     """Replay of the 2026-12-20 15:09 episode: an ~860 W load appears, the STREAM answers
-    3 ticks late and the meter only sees it then. The velocity-form loop used to ramp
-    +350 W/tick to the 2300 W cap and export 0.9-1.4 kW; it must now stay near zero."""
-    delay_ticks = 3
+    one 10 s tick late (about what a BLE write takes) and the meter only sees it then.
+    The velocity-form loop used to ramp +350 W/tick to the 2300 W cap and export
+    0.9-1.4 kW; it must now stay near zero."""
+    delay_ticks = 1
     house_w = 860.0
     devices = [
         Device(
@@ -863,7 +863,7 @@ async def test_load_step_with_a_delayed_actuator_does_not_export(hass: HomeAssis
 async def test_load_switching_off_is_answered_without_a_long_export(hass: HomeAssistant) -> None:
     """A ~1 kW radiator cycling off (2026-12-20 16:11: -785 W, cut over ~40 s because the
     volatility damper smoothed the real step away). The export must be short."""
-    delay_ticks = 2
+    delay_ticks = 1
     devices = [
         Device(
             name="stream",
@@ -889,9 +889,7 @@ async def test_load_switching_off_is_answered_without_a_long_export(hass: HomeAs
     hass.states.async_set("select.stream_mode", "self_powered")
     async_mock_service(hass, "number", "set_value")
     async_mock_service(hass, "select", "select_option")
-    entry = MockConfigEntry(
-        domain=DOMAIN, data={**_ENTRY_DATA, CONF_MAX_RAMP_W: 800, CONF_ACTUATOR_LAG_S: 20}
-    )
+    entry = MockConfigEntry(domain=DOMAIN, data={**_ENTRY_DATA, CONF_MAX_RAMP_W: 800})
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

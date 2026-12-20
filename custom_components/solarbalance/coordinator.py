@@ -307,15 +307,21 @@ _EQ_PV_RELAX_DWELL_TICKS = 6
 # Verify (read-back) the power setpoint writes this often (ticks), not every tick:
 # the box is slow over BLE, so a just-sent value needs time to read back.
 _ADOPT_TOLERANCE_W = 50.0
+_LOOP_DEADTIME_S = 10.0
 
 
-def _pending_window_ticks(actuator_lag_s: float, tick_s: float) -> int:
-    """Ticks a command change stays "in flight": actuator lag plus the grid filter's delay.
+def _pending_window_ticks(tick_s: float) -> int:
+    """Ticks a command change stays "in flight" in the dead-time compensation.
 
-    The 3-sample median in front of the regulator adds up to two ticks before a change
-    of the meter reaches the loop, so the window must outlast the actuator by that much.
+    It must match the *real* delay between a write and the meter showing it — about
+    10 s for a BLE-driven STREAM (measured 2026-12-20: write at 16:08:34, grid falling
+    5 s later) — plus the two ticks the 3-sample grid median adds. A window longer than
+    the true delay over-predicts the effect and makes the loop oscillate (simulation: with
+    a 2-tick plant, a 4-tick window settles a 1 kW step in 50 s and exports at most 1 kW,
+    an 8-tick window never settles and exports up to 1.8 kW). Not tied to
+    ``actuator_lag_s``, whose 30 s default describes slow cloud actuators.
     """
-    return max(1, min(12, math.ceil(actuator_lag_s / max(1.0, tick_s)) + 2))
+    return max(3, min(6, math.ceil(_LOOP_DEADTIME_S / max(1.0, tick_s)) + 2))
 
 
 _VERIFY_WRITE_EVERY_TICKS = 5
@@ -838,11 +844,9 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             cfg.get(CONF_BALANCE_HYSTERESIS_ENABLED, DEFAULT_BALANCE_HYSTERESIS_ENABLED)
         )
         self._actuator_lag_s = float(cfg.get(CONF_ACTUATOR_LAG_S, DEFAULT_ACTUATOR_LAG_S))
-        self._pending_effect = PendingEffect(
-            _pending_window_ticks(self._actuator_lag_s, self._tick_s)
-        )
+        self._pending_effect = PendingEffect(_pending_window_ticks(float(self._tick_s)))
         self._effect_guard = EffectGuard(
-            patience_ticks=_pending_window_ticks(self._actuator_lag_s, self._tick_s) + 3
+            patience_ticks=_pending_window_ticks(float(self._tick_s)) + 3
         )
         self._balance_state = BalancePointState()
         self._balance_band: BalanceBand | None = None
