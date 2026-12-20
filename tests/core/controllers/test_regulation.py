@@ -3,8 +3,10 @@
 import pytest
 
 from custom_components.solarbalance.core.controllers.regulation import (
+    DischargeCapInput,
     RegulationInputs,
     apply_slew_limit,
+    fleet_discharge_cap_w,
     resolve_fleet_target_w,
     resolve_total_power,
 )
@@ -345,3 +347,21 @@ class TestSlewLimit:
             pytest.approx(800.0),
             pytest.approx(0.0),
         ]
+
+
+@pytest.mark.parametrize(
+    ("batteries", "cap_w"),
+    [
+        ([], 0.0),
+        ([DischargeCapInput(2300.0)], 2300.0),
+        ([DischargeCapInput(2300.0), DischargeCapInput(1000.0)], 3300.0),
+        # Mirrored STREAMs share ONE system value: the group delivers its max once.
+        ([DischargeCapInput(2300.0, "Stream"), DischargeCapInput(2300.0, "Stream")], 2300.0),
+        ([DischargeCapInput(2300.0, "Stream"), DischargeCapInput(1500.0, "Stream")], 2300.0),
+        ([DischargeCapInput(2300.0, "Stream"), DischargeCapInput(800.0)], 3100.0),
+    ],
+)
+def test_fleet_discharge_cap_counts_a_mirror_group_once(
+    batteries: list[DischargeCapInput], cap_w: float
+) -> None:
+    assert fleet_discharge_cap_w(batteries) == cap_w

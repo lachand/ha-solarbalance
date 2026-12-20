@@ -165,6 +165,7 @@ from .core.arbitrer import Arbiter, ArbitrationResult
 from .core.autotuner import RegulationAutoTuner
 from .core.baseline import NightBaselineEstimator
 from .core.battery_energy import BatteryEnergyStats, BatteryEnergyTracker
+from .core.config_checks import inconsistent_shared_power_sensors
 from .core.consumption_profile import ConsumptionProfile, segment_for
 from .core.controllers.anticipation import (
     SINK_CLOUD_BATTERY,
@@ -194,8 +195,10 @@ from .core.controllers.loop_tuning import tuned_kp
 from .core.controllers.overload import SheddableLoad, relieve_overload
 from .core.controllers.pv_drop import PvDropDetector
 from .core.controllers.regulation import (
+    DischargeCapInput,
     RegulationInputs,
     apply_slew_limit,
+    fleet_discharge_cap_w,
     noncontrollable_charge_offset_w,
     predictive_steering_w,
     resolve_total_power,
@@ -1555,6 +1558,20 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
                     f"Batterie « {device.name} » : soc_max_pct <= soc_min_pct "
                     "(plage de SoC invalide)."
                 )
+        for entity_id, names in inconsistent_shared_power_sensors(
+            {
+                d.name: d.battery.power_entities
+                for d in self._devices
+                if d.battery is not None and d.battery.power_entities
+            }
+        ).items():
+            issues.append(
+                f"Capteur de puissance « {entity_id} » utilisé par "
+                + ", ".join(f"« {n} »" for n in names)
+                + " avec des listes de candidats différentes → sa puissance est comptée "
+                "plusieurs fois. Déclarez la même liste (power_entity + extra_power_entities) "
+                "sur chaque batterie qui le partage."
+            )
         for load in self._loads:
             if load.fast_charge:
                 if not load.min_charge_w or load.min_charge_w <= 0:
@@ -2505,6 +2522,21 @@ class SolarBalanceCoordinator(DataUpdateCoordinator[Snapshot | None]):
             if limit is not None:
                 cap = min(cap, limit)
             charge_caps[device.name] = cap
+        discharge_inputs: list[DischargeCapInput] = []
+        for device in self._devices:
+            batt = device.battery
+            if batt is None or not batt.controllable:
+                continue
+            rating_w = float(batt.max_discharge_power_w)
+            entity_max_w = self._active_control.discharge_limit_w(device.name)
+            discharge_inputs.append(
+                DischargeCapInput(
+                    max_w=rating_w if entity_max_w is None else min(rating_w, entity_max_w),
+                    mirror_group=batt.discharge_mirror_group or None,
+                )
+            )
+        if discharge_inputs:
+            total_power_w = max(total_power_w, -fleet_discharge_cap_w(discharge_inputs))
         balancing_result = self._balancing.allocate(
             total_power_w=total_power_w,
             states=battery_states,

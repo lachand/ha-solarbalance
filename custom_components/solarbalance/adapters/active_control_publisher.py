@@ -247,13 +247,21 @@ class ActiveControlPublisher:
         physical limit (``unalloc`` never reflecting the clamp). Reading it back into the
         allocation keeps ``unalloc`` — and the anti-windup — honest.
         """
+        return self._setpoint_max_w(device_name, charge=True)
+
+    def discharge_limit_w(self, device_name: str) -> float | None:
+        """The device's discharge setpoint entity ``max`` (W), or None if unknown."""
+        return self._setpoint_max_w(device_name, charge=False)
+
+    def _setpoint_max_w(self, device_name: str, *, charge: bool) -> float | None:
         base = self._managed.get(device_name)
         if base is None:
             return None
         m = self._with_live_entities(device_name, base)
-        if m.charge_entity is None:
+        entity = m.charge_entity if charge else m.discharge_entity
+        if entity is None:
             return None
-        state = self._hass.states.get(m.charge_entity)
+        state = self._hass.states.get(entity)
         attrs = getattr(state, "attributes", None)
         if not isinstance(attrs, Mapping):
             return None

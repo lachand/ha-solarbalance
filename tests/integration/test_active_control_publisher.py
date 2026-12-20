@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from custom_components.solarbalance.adapters.active_control_publisher import (
     ActiveControlPublisher,
 )
@@ -721,3 +723,19 @@ async def test_adopted_setpoint_is_cleared_when_the_next_verify_finds_nothing_ea
     await pub.verify_writes()
     await pub.verify_writes()
     assert pub.adopted_setpoints() == {}
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [({"max": 2300}, 2300.0), ({}, None), ({"max": "n/a"}, None)],
+)
+async def test_discharge_limit_reads_the_setpoint_entity_max(
+    attributes: dict[str, object], expected: float | None
+) -> None:
+    from types import SimpleNamespace
+
+    hass = _hass()
+    hass.states.get = lambda eid: SimpleNamespace(state="0", attributes=attributes)
+    pub = ActiveControlPublisher(hass, [_stream_like()])
+    assert pub.discharge_limit_w("stream") == expected
+    assert pub.discharge_limit_w("unknown-device") is None

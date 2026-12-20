@@ -346,3 +346,32 @@ def apply_slew_limit(
     lo = last_target_w - max_ramp_w
     hi = last_target_w + max_ramp_w
     return max(lo, min(hi, target_w))
+
+
+@dataclass(slots=True, frozen=True)
+class DischargeCapInput:
+    """One controllable battery's contribution to the fleet discharge ceiling."""
+
+    max_w: float
+    """What this battery can discharge: its rating, capped by its setpoint entity ``max``."""
+
+    mirror_group: str | None = None
+    """Batteries sharing a group are driven by ONE system value (see the publisher's
+    discharge mirror), so the group delivers ``max`` once, not once per member."""
+
+
+def fleet_discharge_cap_w(batteries: list[DischargeCapInput]) -> float:
+    """Largest total discharge (W, ≥ 0) the fleet can actually deliver.
+
+    Without this, two mirrored 2300 W batteries look like 4600 W of capacity to the
+    balancer, while the shared setpoint is clamped to 2300 W on write. The un-deliverable
+    excess is then never reported as ``unallocated``, so the velocity-form anti-windup
+    stores it and the loop target runs away (observed 2026-12-20: -4950 W commanded while
+    nothing came out).
+    """
+    ungrouped = sum(b.max_w for b in batteries if b.mirror_group is None)
+    group_caps: dict[str, float] = {}
+    for b in batteries:
+        if b.mirror_group is not None:
+            group_caps[b.mirror_group] = max(group_caps.get(b.mirror_group, 0.0), b.max_w)
+    return ungrouped + sum(group_caps.values())
