@@ -37,6 +37,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [2.0.8-beta99] — 2026-12-20
+
+### Fixed
+
+- **Compensation du temps mort : fenêtre dimensionnée sur le délai réel.** Elle valait
+  `actuator_lag_s / tick + 2` ticks, soit 8 ticks avec les 30 s installés, pour un délai réel
+  écriture → compteur d'environ 10 s. Une fenêtre trop longue surestime l'effet des dernières
+  commandes et fait osciller la boucle (simulation d'un échelon de 1 kW : fenêtre de 4 ticks,
+  stabilisation en 50 s et export ≤ 1 kW ; fenêtre de 8 ticks, jamais stable et export jusqu'à
+  1,8 kW). La fenêtre vient maintenant d'un temps mort de 10 s plus les deux ticks de la médiane
+  réseau (4 ticks à 5 s) et ne dépend plus de `actuator_lag_s`.
+
 ## [2.0.8-beta98] — 2026-12-20
 
 ### Fixed
